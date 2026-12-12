@@ -6,8 +6,9 @@ pelo Tailscale ou pela rede privada do ScreenFlow.
 - Download: [ScreenFlow-Android.apk](https://github.com/Morfy3D/ScreenFlow/releases/latest/download/ScreenFlow-Android.apk)
   (gerado pelo GitHub Actions, `.github/workflows/android.yml`, e anexado à release mais recente).
 - Instalar: abra o arquivo no celular e permita "instalar apps desconhecidos" para o navegador ou o gerenciador de arquivos.
-- Usar: digite o IP do PC que está transmitindo (o mesmo que os PCs usam), a porta (47801) e o PIN, se houver; toque em
-  **Assistir**. Voltar fecha a transmissão.
+- Usar: com o celular no mesmo Wi-Fi do PC, o app procura sozinho os PCs transmitindo (pelo anúncio que o PC manda e
+  testando a porta 47801 de cada endereço da rede) e mostra um cartão para cada um; toque em **Assistir**. Se o PC pedir PIN,
+  o app pergunta. "Conectar por IP" fica embaixo, para quando a busca não acha. Voltar fecha a transmissão.
 
 ## Como funciona
 
