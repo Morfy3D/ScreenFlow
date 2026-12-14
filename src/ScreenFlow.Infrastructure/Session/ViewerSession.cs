@@ -1021,7 +1021,11 @@ public sealed class ViewerSession : IAsyncDisposable
                         {
                             decoder?.Dispose();
                             decoder = null;
+#if ANDROID
                             decoder = new VideoDecoder(codec, width: _config.Width, height: _config.Height, fps: _config.Fps);
+#else
+                            decoder = new VideoDecoder(codec);
+#endif
                             if (!frame.Keyframe) RequestKeyframe("decoder da câmera novo", VideoTrack.Camera);
                         }
                         DecodedFrame? image;
@@ -1054,10 +1058,21 @@ public sealed class ViewerSession : IAsyncDisposable
             var profile = _config;
             if (presenter is not null)
             {
-                try { return new VideoDecoder(profile.Codec, presenter.DevicePointer, profile.Width, profile.Height, profile.Fps); }
+                try
+                {
+#if ANDROID
+                    return new VideoDecoder(profile.Codec, presenter.DevicePointer, profile.Width, profile.Height, profile.Fps);
+#else
+                    return new VideoDecoder(profile.Codec, presenter.DevicePointer);
+#endif
+                }
                 catch (Exception exception) { Log.Warn($"Decoder no device do player falhou ({exception.Message}). Usando a CPU."); }
             }
+#if ANDROID
             return new VideoDecoder(profile.Codec, width: profile.Width, height: profile.Height, fps: profile.Fps);
+#else
+            return new VideoDecoder(profile.Codec);
+#endif
         }
 
         private async Task TickLoopAsync(CancellationToken token)
