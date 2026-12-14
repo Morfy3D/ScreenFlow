@@ -92,28 +92,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
                 return global::Android.Graphics.Color.Argb((int)(argb >> 24), (int)((argb >> 16) & 255), (int)((argb >> 8) & 255), (int)(argb & 255));
         }
         return C(fallback);
-    }    private FrameLayout _root = null!, _content = null!, _player = null!;
-    private LinearLayout _shell = null!, _bottomNav = null!;
-    private TextView _overlay = null!;
-    private TextView? _lanStatus;
-    private LinearLayout? _lanHostList;
-    private EditText? _ip, _port, _pin, _name;
-    private ViewerSession? _session;
-    private LanScanner? _scanner;
-    private global::Android.Net.Wifi.WifiManager.MulticastLock? _multicast;
-    private string? _streamId;
-    private string _page = "home", _themeId = "screenflow";
-    private ThemeOption T => Themes.First(x => x.Id == _themeId);
-    private global::Android.Graphics.Color C(string value) => global::Android.Graphics.Color.ParseColor(value);
-    private global::Android.Graphics.Color Bg => C(T.Bg);
-    private global::Android.Graphics.Color Surface => C(T.Surface);
-    private global::Android.Graphics.Color CardColor => C(T.Card);
-    private global::Android.Graphics.Color Fg => C(T.Text);
-    private global::Android.Graphics.Color Muted => C(T.Muted);
-    private global::Android.Graphics.Color Accent => C(T.Accent);
-    private global::Android.Graphics.Color Accent2 => C(T.Accent2);
-    private global::Android.Graphics.Color Success => C(T.Success);
-    private global::Android.Graphics.Color Warning => C(T.Warning);
+    }
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -716,7 +695,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         _playPauseButton!.Enabled = canControlMedia && media.CanPlayPause;
         _playPauseButton.Text = media.Playing ? "Ⅱ" : "▶";
         _qualityButton!.Enabled = session.RemoteAvailable && state.CanChangeQuality;
-        var quality = config is not null ? $"{config.Width}p · {config.Fps} FPS" : state.Resolution.Length > 0 ? $"{state.Resolution} · {state.Fps} FPS" : "Qualidade";
+        var quality = config is not null ? $"{config.Width}×{config.Height} · {config.Fps} FPS" : state.Resolution.Length > 0 ? $"{state.Resolution} · {state.Fps} FPS" : "Qualidade";
         _qualityButton.Text = quality;
         if (_volumeSeekBar is not null && !_volumeSeekBar.Pressed)
             _volumeSeekBar.Progress = (int)Math.Round(session.Volume * 100);
