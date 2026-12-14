@@ -54,9 +54,10 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private LinearLayout _shell = null!, _bottomNav = null!;
     private TextView _overlay = null!;
     private ImageView? _brandLogo;
+    private global::Android.Graphics.Bitmap? _themedLogoBitmap;
     private TextView? _brandTitle, _brandSubtitle;
     private LinearLayout? _playerBar, _playerTimelineRow;
-    private TextView? _playerMediaTitle, _playerMediaSubtitle, _playerPosition, _playerDuration;
+    private TextView? _playerMediaTitle, _playerMediaSubtitle, _playerPosition, _playerDuration, _playerStatusLabel;
     private Button? _playPauseButton, _skipBackButton, _skipForwardButton, _previousButton, _nextButton, _qualityButton, _muteButton;
     private SeekBar? _mediaSeekBar, _volumeSeekBar;
     private bool _syncingMediaSeek;
@@ -165,8 +166,9 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         header.SetGravity(GravityFlags.CenterVertical);
         header.SetPadding(Dp(17), Dp(13), Dp(17), Dp(12));
         _brandLogo = new ImageView(this);
-        _brandLogo.SetImageResource(Resource.Mipmap.ic_launcher);
         _brandLogo.SetScaleType(ImageView.ScaleType.FitCenter);
+        _brandLogo.SetPadding(Dp(4), Dp(4), Dp(4), Dp(4));
+        _brandLogo.Background = Rounded(Surface, 10);
         header.AddView(_brandLogo, new LinearLayout.LayoutParams(Dp(43), Dp(43)) { RightMargin = Dp(10) });
         var brand = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _brandTitle = Label("SCREENFLOW", 18, Fg, true);
@@ -190,12 +192,73 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             : (StatusBarVisibility)View.SystemUiFlagLightStatusBar;
         _shell?.SetBackgroundColor(Bg);
         _bottomNav?.SetBackgroundColor(Surface);
-        _brandLogo?.SetColorFilter(Accent, global::Android.Graphics.PorterDuff.Mode.SrcIn);
+        _brandLogo?.SetBackground(Rounded(Surface, 10));
+        RefreshBrandLogo();
         _brandTitle?.SetTextColor(Fg);
         _brandSubtitle?.SetTextColor(Muted);
     }
 
-        private void ShowPage(string page)
+        private void RefreshBrandLogo()
+    {
+        if (_brandLogo is null) return;
+        global::Android.Graphics.Bitmap? source = null;
+        global::Android.Graphics.Bitmap? scaled = null;
+        try
+        {
+            source = global::Android.Graphics.BitmapFactory.DecodeResource(Resources, Resource.Mipmap.ic_launcher);
+            if (source is null) return;
+            scaled = global::Android.Graphics.Bitmap.CreateScaledBitmap(source, 96, 96, true);
+            var width = scaled.Width;
+            var height = scaled.Height;
+
+            // Usa quatro pontos do fundo da arte original para remover apenas o tile escuro.
+            var samples = new[]
+            {
+                scaled.GetPixel(width / 2, Math.Min(5, height - 1)),
+                scaled.GetPixel(width / 2, Math.Max(0, height - 6)),
+                scaled.GetPixel(Math.Min(5, width - 1), height / 2),
+                scaled.GetPixel(Math.Max(0, width - 6), height / 2)
+            };
+            var bgR = samples.Average(c => (double)c.R);
+            var bgG = samples.Average(c => (double)c.G);
+            var bgB = samples.Average(c => (double)c.B);
+            var accent = Accent;
+            var output = global::Android.Graphics.Bitmap.CreateBitmap(width, height, global::Android.Graphics.Bitmap.Config.Argb8888!);
+
+            for (var y = 0; y < height; y++)
+            for (var x = 0; x < width; x++)
+            {
+                var pixel = scaled.GetPixel(x, y);
+                if (pixel.A == 0) { output.SetPixel(x, y, global::Android.Graphics.Color.Transparent); continue; }
+
+                var distance = Math.Max(Math.Abs(pixel.R - bgR),
+                    Math.Max(Math.Abs(pixel.G - bgG), Math.Abs(pixel.B - bgB)));
+                var alpha = (int)Math.Clamp((distance - 13) * 5.5, 0, pixel.A);
+                if (alpha < 8) { output.SetPixel(x, y, global::Android.Graphics.Color.Transparent); continue; }
+
+                var luminance = (pixel.R * 299 + pixel.G * 587 + pixel.B * 114) / 1000;
+                var foreground = luminance >= 205 ? global::Android.Graphics.Color.White : accent;
+                output.SetPixel(x, y, global::Android.Graphics.Color.Argb(alpha, foreground.R, foreground.G, foreground.B));
+            }
+
+            var previous = _themedLogoBitmap;
+            _themedLogoBitmap = output;
+            _brandLogo.SetImageBitmap(output);
+            previous?.Recycle();
+        }
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Warn("ScreenFlow", $"Não foi possível aplicar a cor à logo: {ex.Message}");
+            _brandLogo.SetImageResource(Resource.Mipmap.ic_launcher);
+        }
+        finally
+        {
+            if (scaled is not null && !ReferenceEquals(scaled, source)) scaled.Recycle();
+            source?.Recycle();
+        }
+    }
+
+    private void ShowPage(string page)
     {
         _page = page;
         _lanStatus = null; _lanHostList = null; _ip = null; _port = null; _pin = null; _name = null;
@@ -704,6 +767,17 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         catch (Exception e) { return $"Não foi possível consultar USB: {e.Message}"; }
     }
 
+    private int DeviceMaxFps()
+    {
+        try
+        {
+            var refresh = WindowManager?.DefaultDisplay?.RefreshRate ?? 60f;
+            var supported = Quality.FrameRates.Where(rate => rate <= refresh + 1f).ToArray();
+            return supported.Length > 0 ? supported.Max() : 30;
+        }
+        catch { return 60; }
+    }
+
     private void Connect(string host, int port, string? pin)
     {
         if (host.Length == 0) { Toast.MakeText(this, "Informe o IP ou hostname do PC.", ToastLength.Short)!.Show(); return; }
@@ -714,7 +788,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var size = Resources!.DisplayMetrics!;
         var initialVolume = Math.Clamp(prefs.GetInt("viewerVolume", 100), 0, 100) / 100f;
         var options = new ViewerOptions(host, port, string.IsNullOrWhiteSpace(name) ? "Celular" : name!, string.IsNullOrWhiteSpace(pin) ? null : pin.Trim(),
-            initialVolume, VideoDecoder.Supported(), Math.Max(size.WidthPixels, size.HeightPixels), Math.Min(size.WidthPixels, size.HeightPixels), 60, StreamId: _streamId);
+            initialVolume, VideoDecoder.Supported(), Math.Max(size.WidthPixels, size.HeightPixels), Math.Min(size.WidthPixels, size.HeightPixels), DeviceMaxFps(), StreamId: _streamId);
         var session = new ViewerSession(options)
         {
             PinProvider = _ => Ask("PIN do PC", "O computador pediu um PIN.", true),
@@ -729,11 +803,17 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         });
         session.StatisticsUpdated += stats => RunOnUiThread(() =>
         {
-            _overlay.Text = $"{stats.Fps:0} fps · {stats.LatencyMs:0} ms";
+            _overlay.Text = $"{stats.Fps:0} FPS · {stats.LatencyMs:0} ms atraso · {stats.RoundTripMs:0} ms ping";
             UpdatePlayerUi();
         });
         session.RemoteChanged += () => RunOnUiThread(UpdatePlayerUi);
         session.ConfigChanged += _ => RunOnUiThread(UpdatePlayerUi);
+        session.MediaResult += result => RunOnUiThread(() =>
+        {
+            if (_playerStatusLabel is not null)
+                _playerStatusLabel.Text = $"Controle no PC: {result.Outcome} · {FormatTime(result.PositionSeconds)}";
+            UpdatePlayerUi();
+        });
         _session = session;
         _lastNonZeroVolume = initialVolume > 0 ? initialVolume : 1f;
         RequestedOrientation = ScreenOrientation.SensorLandscape;
@@ -749,13 +829,14 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private LinearLayout BuildPlayerControls()
     {
         var panel = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        panel.SetPadding(Dp(12), Dp(9), Dp(12), Dp(8));
+        panel.SetPadding(Dp(14), Dp(10), Dp(14), Dp(9));
         var bg = new global::Android.Graphics.Drawables.GradientDrawable();
-        bg.SetColor(global::Android.Graphics.Color.Argb(236, 10, 15, 29));
-        bg.SetCornerRadius(Dp(16));
-        bg.SetStroke(Dp(1), global::Android.Graphics.Color.Argb(90, 255, 255, 255));
+        bg.SetColor(global::Android.Graphics.Color.Argb(242, 8, 12, 24));
+        bg.SetCornerRadius(Dp(17));
+        bg.SetStroke(Dp(1), global::Android.Graphics.Color.Argb(105, 255, 255, 255));
         panel.Background = bg;
 
+        // Linha 1: nome da transmissão e qualidade atual.
         var heading = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         heading.SetGravity(GravityFlags.CenterVertical);
         var info = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -765,15 +846,20 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         info.AddView(_playerMediaSubtitle, Top(2));
         heading.AddView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
         _qualityButton = SmallButton("Qualidade");
+        _qualityButton.SetMinWidth(Dp(132));
         _qualityButton.Click += (_, _) => ShowQualityPicker();
         heading.AddView(_qualityButton);
         panel.AddView(heading);
 
+        // Linha 2: a linha do tempo só existe quando o PC fornece duração/faixa e permite seek.
         _playerTimelineRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         _playerTimelineRow.SetGravity(GravityFlags.CenterVertical);
         _playerPosition = Label("00:00", 10, global::Android.Graphics.Color.White, true);
-        _playerDuration = Label("LIVE", 10, global::Android.Graphics.Color.White, true);
-        _playerTimelineRow.AddView(_playerPosition, new LinearLayout.LayoutParams(Dp(42), ViewGroup.LayoutParams.WrapContent));
+        _playerDuration = Label("00:00", 10, global::Android.Graphics.Color.White, true);
+        _playerTimelineRow.AddView(_playerPosition, new LinearLayout.LayoutParams(Dp(43), ViewGroup.LayoutParams.WrapContent));
+        _skipBackButton = SmallButton("−10");
+        _skipBackButton.Click += (_, _) => _ = SkipMediaAsync(-10);
+        _playerTimelineRow.AddView(_skipBackButton, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3), RightMargin = Dp(3) });
         _mediaSeekBar = new SeekBar(this) { Max = 1000, Progress = 0 };
         _mediaSeekBar.ProgressChanged += (_, e) =>
         {
@@ -785,30 +871,43 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             }
         };
         _mediaSeekBar.StopTrackingTouch += (_, _) => CommitMediaSeek();
-        _playerTimelineRow.AddView(_mediaSeekBar, new LinearLayout.LayoutParams(0, Dp(34), 1));
-        _playerTimelineRow.AddView(_playerDuration, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(4) });
-        panel.AddView(_playerTimelineRow, Top(4));
-
-        var controls = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        controls.SetGravity(GravityFlags.CenterVertical);
-        _skipBackButton = SmallButton("−10");
-        _skipBackButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.SkipBy, delta: -10);
-        _previousButton = SmallButton("⏮");
-        _previousButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.Previous);
-        _playPauseButton = SmallButton("▶", primary: true);
-        _playPauseButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.PlayPause);
-        _nextButton = SmallButton("⏭");
-        _nextButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.Next);
+        _playerTimelineRow.AddView(_mediaSeekBar, new LinearLayout.LayoutParams(0, Dp(36), 1));
         _skipForwardButton = SmallButton("+10");
-        _skipForwardButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.SkipBy, delta: 10);
-        controls.AddView(_skipBackButton);
-        controls.AddView(_previousButton, new LinearLayout.LayoutParams(Dp(39), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3) });
-        controls.AddView(_playPauseButton, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3), RightMargin = Dp(3) });
-        controls.AddView(_nextButton, new LinearLayout.LayoutParams(Dp(39), ViewGroup.LayoutParams.WrapContent) { RightMargin = Dp(3) });
-        controls.AddView(_skipForwardButton);
+        _skipForwardButton.Click += (_, _) => _ = SkipMediaAsync(10);
+        _playerTimelineRow.AddView(_skipForwardButton, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3), RightMargin = Dp(3) });
+        _playerTimelineRow.AddView(_playerDuration, new LinearLayout.LayoutParams(Dp(43), ViewGroup.LayoutParams.WrapContent));
+        panel.AddView(_playerTimelineRow, Top(6));
 
-        var volumeIcon = Label("🔊", 16, global::Android.Graphics.Color.White, true);
-        controls.AddView(volumeIcon, new LinearLayout.LayoutParams(Dp(25), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(9) });
+        // Linha 3: transporte centralizado. Play/pause local continua disponível mesmo se o PC não publicar mídia controlável.
+        var transportRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        transportRow.SetGravity(GravityFlags.Center);
+        var transport = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        transport.SetGravity(GravityFlags.Center);
+        _previousButton = SmallButton("⏮");
+        _previousButton.Click += (_, _) => _ = SendMediaCommandAsync(MediaCommandMessage.Previous);
+        _playPauseButton = SmallButton("Ⅱ", primary: true);
+        _playPauseButton.SetMinWidth(Dp(58));
+        _playPauseButton.Click += (_, _) => TogglePlayback();
+        _nextButton = SmallButton("⏭");
+        _nextButton.Click += (_, _) => _ = SendMediaCommandAsync(MediaCommandMessage.Next);
+        transport.AddView(_previousButton, new LinearLayout.LayoutParams(Dp(52), ViewGroup.LayoutParams.WrapContent) { RightMargin = Dp(7) });
+        transport.AddView(_playPauseButton, new LinearLayout.LayoutParams(Dp(58), ViewGroup.LayoutParams.WrapContent));
+        transport.AddView(_nextButton, new LinearLayout.LayoutParams(Dp(52), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(7) });
+        transportRow.AddView(transport, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+        panel.AddView(transportRow, Top(3));
+
+        _playerStatusLabel = Label("Reprodução local · pausa afeta somente este celular", 10,
+            global::Android.Graphics.Color.Rgb(175, 187, 205));
+        _playerStatusLabel.Gravity = GravityFlags.Center;
+        _playerStatusLabel.SetSingleLine(true);
+        _playerStatusLabel.Ellipsize = global::Android.Text.TextUtils.TruncateAt.End;
+        panel.AddView(_playerStatusLabel, Top(2));
+
+        // Linha 4: volume e ações, sem disputar espaço com os botões de transporte.
+        var volumeRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        volumeRow.SetGravity(GravityFlags.CenterVertical);
+        volumeRow.AddView(Label("🔊", 16, global::Android.Graphics.Color.White, true),
+            new LinearLayout.LayoutParams(Dp(28), ViewGroup.LayoutParams.WrapContent));
         _volumeSeekBar = new SeekBar(this) { Max = 100, Progress = 100 };
         _volumeSeekBar.ProgressChanged += (_, e) =>
         {
@@ -818,7 +917,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             if (volume > 0) _lastNonZeroVolume = volume;
             GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!.PutInt("viewerVolume", e.Progress)!.Apply();
         };
-        controls.AddView(_volumeSeekBar, new LinearLayout.LayoutParams(0, Dp(34), 1));
+        volumeRow.AddView(_volumeSeekBar, new LinearLayout.LayoutParams(0, Dp(34), 1) { LeftMargin = Dp(4), RightMargin = Dp(5) });
         _muteButton = SmallButton("🔊");
         _muteButton.Click += (_, _) =>
         {
@@ -829,19 +928,19 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             if (_volumeSeekBar is not null) _volumeSeekBar.Progress = (int)Math.Round(next * 100);
             GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!.PutInt("viewerVolume", (int)Math.Round(next * 100))!.Apply();
         };
-        controls.AddView(_muteButton, new LinearLayout.LayoutParams(Dp(40), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3) });
-        var hide = SmallButton("⤢");
+        volumeRow.AddView(_muteButton, new LinearLayout.LayoutParams(Dp(44), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3) });
+        var hide = SmallButton("⌄");
         hide.Click += (_, _) =>
         {
             if (_playerBar is not null) _playerBar.Visibility = ViewStates.Gone;
             Toast.MakeText(this, "Toque no vídeo para mostrar os controles.", ToastLength.Short)!.Show();
         };
-        controls.AddView(hide, new LinearLayout.LayoutParams(Dp(43), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(4) });
-        panel.AddView(controls, Top(5));
+        volumeRow.AddView(hide, new LinearLayout.LayoutParams(Dp(44), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(4) });
+        panel.AddView(volumeRow, Top(3));
         return panel;
     }
 
-    private void StartPlayerRefresh()
+        private void StartPlayerRefresh()
     {
         _playerHandler ??= new Handler(Looper.MainLooper!);
         _playerTick ??= () =>
@@ -865,42 +964,62 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var media = session.Media;
         var state = session.RemoteState;
         var config = session.Config;
-        var hasMedia = media.Available;
+        var hasMedia = session.RemoteAvailable && state.CanControlMedia && media.Available;
         _playerMediaTitle.Text = hasMedia
             ? (string.IsNullOrWhiteSpace(media.Title) ? media.AppName : media.Title)
             : $"AO VIVO · {session.HostName}";
         _playerMediaSubtitle!.Text = hasMedia
             ? $"{media.AppName}{(string.IsNullOrWhiteSpace(media.Artist) ? "" : " · " + media.Artist)}"
             : config is null ? "Transmissão do computador" : $"{config.Width}×{config.Height} · {config.Fps} FPS · {config.Codec}";
-        var canControlMedia = session.RemoteAvailable && state.CanControlMedia && hasMedia;
-        var canSeek = canControlMedia && media.CanSeek && session.HostConfirmsSeek && media.DurationSeconds > 0;
+
+        // O app de origem do Windows é controlável apenas quando o host publica mídia e permite a ação.
+        // Sem isso, play/pause atua localmente no decoder/áudio deste celular.
+        var canControlMedia = hasMedia;
+        var canSeek = canControlMedia && media.CanSeek && media.DurationSeconds > 0;
         _playerTimelineRow!.Visibility = canSeek ? ViewStates.Visible : ViewStates.Gone;
-        _skipBackButton!.Enabled = canControlMedia && media.CanSeek && session.HostConfirmsSeek;
-        _skipForwardButton!.Enabled = _skipBackButton.Enabled;
-        _previousButton!.Enabled = canControlMedia && media.CanPrevious;
-        _nextButton!.Enabled = canControlMedia && media.CanNext;
-        _playPauseButton!.Enabled = canControlMedia && media.CanPlayPause;
-        _playPauseButton.Text = media.Playing ? "Ⅱ" : "▶";
+        _skipBackButton!.Enabled = canSeek;
+        _skipForwardButton!.Enabled = canSeek;
+        _previousButton!.Visibility = canControlMedia && media.CanPrevious ? ViewStates.Visible : ViewStates.Invisible;
+        _nextButton!.Visibility = canControlMedia && media.CanNext ? ViewStates.Visible : ViewStates.Invisible;
+        _playPauseButton!.Enabled = true;
+        _playPauseButton.Text = canControlMedia
+            ? media.Playing ? "Ⅱ" : "▶"
+            : session.PlaybackPaused ? "▶" : "Ⅱ";
+
         _qualityButton!.Enabled = session.RemoteAvailable && state.CanChangeQuality;
-        var quality = config is not null ? $"{config.Width}×{config.Height} · {config.Fps} FPS" : state.Resolution.Length > 0 ? $"{state.Resolution} · {state.Fps} FPS" : "Qualidade";
-        _qualityButton.Text = quality;
+        var profile = config is not null
+            ? $"{config.Width}×{config.Height} · {config.Fps} FPS"
+            : state.Resolution.Length > 0 ? $"{state.Resolution} · {state.Fps} FPS" : "Qualidade";
+        _qualityButton.Text = $"{profile}{(session.RemoteAvailable && !state.Adaptive ? " · fixa" : "")}";
+
         if (_volumeSeekBar is not null && !_volumeSeekBar.Pressed)
             _volumeSeekBar.Progress = (int)Math.Round(session.Volume * 100);
         if (_muteButton is not null) _muteButton.Text = session.Volume <= 0.001f ? "🔇" : "🔊";
+
         if (canSeek && _mediaSeekBar is not null && !_mediaSeekBar.Pressed)
         {
-            var start = media.SeekStartSeconds;
+            var start = Math.Max(0, media.SeekStartSeconds);
             var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
             var pos = Math.Clamp(session.MediaPosition, start, end);
-            _syncingMediaSeek = true;
             _mediaSeekBar.Progress = end > start ? (int)Math.Round((pos - start) / (end - start) * 1000) : 0;
-            _syncingMediaSeek = false;
             _playerPosition!.Text = FormatTime(pos);
-            _playerDuration!.Text = FormatTime(end);
+            _playerDuration!.Text = media.Live ? "AO VIVO" : FormatTime(end);
+        }
+
+        if (_playerStatusLabel is not null)
+        {
+            if (session.PlaybackPaused && !canControlMedia)
+                _playerStatusLabel.Text = "Pausado neste celular · os outros espectadores continuam ao vivo";
+            else if (canControlMedia)
+                _playerStatusLabel.Text = canSeek
+                    ? "Controles do vídeo original no PC · afetam todos os espectadores"
+                    : media.NoSeek ?? "Mídia do PC · este aplicativo não permite buscar";
+            else
+                _playerStatusLabel.Text = "Transmissão ao vivo · pausa local disponível · sem histórico para buscar";
         }
     }
 
-    private static string FormatTime(double seconds)
+        private static string FormatTime(double seconds)
     {
         var time = TimeSpan.FromSeconds(Math.Max(0, double.IsFinite(seconds) ? seconds : 0));
         return time.TotalHours >= 1 ? $"{(int)time.TotalHours}:{time.Minutes:00}:{time.Seconds:00}" : $"{(int)time.TotalMinutes:00}:{time.Seconds:00}";
@@ -910,71 +1029,179 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         if (_session is not { } session || _mediaSeekBar is null) return;
         var media = session.Media;
-        if (!session.RemoteAvailable || !session.RemoteState.CanControlMedia || !media.CanSeek || !session.HostConfirmsSeek) return;
-        var start = media.SeekStartSeconds;
+        if (!session.RemoteAvailable || !session.RemoteState.CanControlMedia || !media.Available || !media.CanSeek) return;
+        var start = Math.Max(0, media.SeekStartSeconds);
         var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
         if (end <= start) return;
         var position = start + (end - start) * _mediaSeekBar.Progress / 1000.0;
-        SendMediaCommand(MediaCommandMessage.Seek, position: position);
+        _ = SendMediaCommandAsync(MediaCommandMessage.Seek, position);
     }
 
-    private async void SendMediaCommand(string command, double position = 0, double delta = 0)
+    private void TogglePlayback()
+    {
+        if (_session is not { } session) return;
+        var media = session.Media;
+        var remote = session.RemoteAvailable && session.RemoteState.CanControlMedia && media.Available && media.CanPlayPause;
+        if (remote)
+        {
+            _ = SendMediaCommandAsync(MediaCommandMessage.PlayPause);
+            return;
+        }
+
+        session.PlaybackPaused = !session.PlaybackPaused;
+        UpdatePlayerUi();
+    }
+
+    private async Task<bool> SendMediaCommandAsync(string command, double position = 0, double delta = 0)
+    {
+        var session = _session;
+        if (session is null || !session.RemoteAvailable || !session.RemoteState.CanControlMedia || !session.Media.Available)
+        {
+            Toast.MakeText(this, "O PC não publicou uma mídia que possa ser controlada remotamente.", ToastLength.Short)!.Show();
+            return false;
+        }
+
+        var requestId = Interlocked.Increment(ref _seekRequestId);
+        var sentCommand = command;
+        if (command == MediaCommandMessage.SkipBy && !session.HostConfirmsSeek)
+        {
+            // Compatibilidade com hosts antigos: mandam Seek direto, sem depender de MediaCommandResult.
+            var media = session.Media;
+            var start = Math.Max(0, media.SeekStartSeconds);
+            var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
+            if (!media.CanSeek || end <= start) return false;
+            position = Math.Clamp(session.MediaPosition + delta, start, end);
+            sentCommand = MediaCommandMessage.Seek;
+        }
+
+        var ok = await session.SendMediaCommandAsync(sentCommand, position, requestId, delta);
+        RunOnUiThread(() =>
+        {
+            if (_playerStatusLabel is not null)
+                _playerStatusLabel.Text = ok
+                    ? "Comando enviado ao PC · aguardando confirmação"
+                    : "O PC recusou o comando ou não oferece esse controle";
+            UpdatePlayerUi();
+        });
+        return ok;
+    }
+
+    private async Task SkipMediaAsync(double delta)
     {
         var session = _session;
         if (session is null) return;
-        var ok = await session.SendMediaCommandAsync(command, position, Interlocked.Increment(ref _seekRequestId), delta);
-        RunOnUiThread(() =>
+        if (!session.Media.CanSeek)
         {
-            if (!ok) Toast.MakeText(this, "O host não permite esse controle de mídia.", ToastLength.Short)!.Show();
-            UpdatePlayerUi();
-        });
+            Toast.MakeText(this, "A mídia do PC não oferece busca. Transmissão ao vivo não tem DVR.", ToastLength.Short)!.Show();
+            return;
+        }
+        await SendMediaCommandAsync(MediaCommandMessage.SkipBy, delta: delta);
     }
 
-    private void ShowQualityPicker()
+        private void ShowQualityPicker()
     {
         var session = _session;
         if (session is null || !session.RemoteAvailable || !session.RemoteState.CanChangeQuality)
         {
-            Toast.MakeText(this, "O host não liberou a alteração de qualidade.", ToastLength.Short)!.Show();
+            Toast.MakeText(this, "O PC não liberou a alteração de qualidade.", ToastLength.Short)!.Show();
             return;
         }
+
         var state = session.RemoteState;
-        var options = state.CameraQualities.Length > 0
-            ? state.CameraQualities
-            : state.Resolutions.SelectMany(resolution => state.FrameRates.Select(fps => new RemoteQuality(resolution, fps))).ToArray();
-        options = options.DistinctBy(q => (q.Resolution, q.Fps)).ToArray();
-        if (options.Length == 0)
+        var content = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        content.SetPadding(Dp(18), Dp(6), Dp(18), Dp(2));
+        var scroll = new ScrollView(this) { FillViewport = true };
+        scroll.AddView(content);
+
+        string? selectedResolution = state.Resolution;
+        var selectedFps = state.Fps;
+        RemoteQuality? selectedCamera = null;
+
+        if (state.CameraQualities.Length > 0)
         {
-            Toast.MakeText(this, "O host não informou outras qualidades disponíveis.", ToastLength.Short)!.Show();
-            return;
+            content.AddView(Label("Perfil da câmera", 13, Fg, true));
+            var group = new RadioGroup(this) { Orientation = Orientation.Vertical };
+            foreach (var quality in state.CameraQualities)
+            {
+                var radio = new RadioButton(this) { Text = $"{quality.Resolution} · {quality.Fps} FPS", Tag = quality };
+                radio.SetTextColor(Fg);
+                radio.SetButtonTintList(global::Android.Content.Res.ColorStateList.ValueOf(Accent));
+                if (quality.Resolution == state.Resolution && quality.Fps == state.Fps) radio.Checked = true;
+                radio.CheckedChange += (_, e) => { if (e.IsChecked) selectedCamera = quality; };
+                group.AddView(radio);
+                if (selectedCamera is null && group.CheckedRadioButtonId == -1) { radio.Checked = true; selectedCamera = quality; }
+            }
+            content.AddView(group);
         }
-        var labels = options.Select(q => $"{q.Resolution} · {q.Fps} FPS").ToArray();
+        else
+        {
+            content.AddView(Label("Resolução", 13, Fg, true));
+            var resolutions = new RadioGroup(this) { Orientation = Orientation.Horizontal };
+            resolutions.SetPadding(0, Dp(3), 0, Dp(5));
+            foreach (var resolution in state.Resolutions)
+            {
+                var radio = new RadioButton(this) { Text = resolution, Tag = resolution, TextSize = 12 };
+                radio.SetTextColor(Fg);
+                radio.SetButtonTintList(global::Android.Content.Res.ColorStateList.ValueOf(Accent));
+                resolutions.AddView(radio);
+                if (string.Equals(resolution, state.Resolution, StringComparison.OrdinalIgnoreCase)) radio.Checked = true;
+                radio.CheckedChange += (_, e) => { if (e.IsChecked) selectedResolution = resolution; };
+            }
+            content.AddView(resolutions);
+
+            content.AddView(Label("Taxa de quadros (FPS)", 13, Fg, true), Top(8));
+            var rates = new RadioGroup(this) { Orientation = Orientation.Horizontal };
+            rates.SetPadding(0, Dp(3), 0, Dp(5));
+            foreach (var fps in state.FrameRates)
+            {
+                var radio = new RadioButton(this) { Text = fps.ToString(), Tag = fps, TextSize = 12 };
+                radio.SetTextColor(Fg);
+                radio.SetButtonTintList(global::Android.Content.Res.ColorStateList.ValueOf(Accent));
+                rates.AddView(radio);
+                if (fps == state.Fps) radio.Checked = true;
+                radio.CheckedChange += (_, e) => { if (e.IsChecked) selectedFps = fps; };
+            }
+            content.AddView(rates);
+        }
+
+        var message = Label("Perfil manual/fixo. A alteração é aplicada no PC transmissor e pode afetar todos que estão assistindo.", 11, Muted);
+        content.AddView(message, Top(8));
         var builder = new AlertDialog.Builder(this);
         builder.SetTitle("Qualidade da transmissão");
-        builder.SetMessage("A mudança de qualidade vale para todos que estão assistindo a esta transmissão.");
-        builder.SetItems(labels, (dialog, e) => { _ = ApplyQualityAsync(options[e.Which], false); });
-        builder.SetNeutralButton("Automática", (_, _) =>
+        builder.SetView(scroll);
+        builder.SetNegativeButton("Cancelar", (_, _) => { });
+        builder.SetPositiveButton("Aplicar", (_, _) =>
         {
-            var current = options.FirstOrDefault(q => q.Resolution == state.Resolution && q.Fps == state.Fps) ?? options[0];
-            _ = ApplyQualityAsync(current, true);
+            if (state.CameraQualities.Length > 0)
+            {
+                if (selectedCamera is not null) _ = ApplyQualityAsync(selectedCamera);
+                else Toast.MakeText(this, "Selecione um perfil de câmera.", ToastLength.Short)!.Show();
+            }
+            else if (!string.IsNullOrWhiteSpace(selectedResolution) && selectedFps > 0)
+            {
+                _ = ApplyQualityAsync(new RemoteQuality(selectedResolution!, selectedFps));
+            }
+            else Toast.MakeText(this, "Selecione a resolução e o FPS.", ToastLength.Short)!.Show();
         });
-        builder.SetNegativeButton("Fechar", (_, _) => { });
         builder.Show();
     }
 
-    private async Task ApplyQualityAsync(RemoteQuality quality, bool adaptive)
+    private async Task ApplyQualityAsync(RemoteQuality quality)
     {
         var session = _session;
         if (session is null) return;
-        var ok = await session.RequestQualityAsync(quality.Resolution, quality.Fps, adaptive);
+        // O usuário escolheu explicitamente o perfil. Não reativa o controle adaptativo automaticamente.
+        var ok = await session.RequestQualityAsync(quality.Resolution, quality.Fps, adaptive: false);
         RunOnUiThread(() =>
         {
-            Toast.MakeText(this, ok ? "Pedido de qualidade enviado." : "O host recusou a alteração de qualidade.", ToastLength.Short)!.Show();
+            Toast.MakeText(this, ok
+                ? $"Perfil fixo solicitado: {quality.Resolution} · {quality.Fps} FPS."
+                : "O PC recusou a alteração. Confira se os controles de quem assiste estão liberados.", ToastLength.Short)!.Show();
             UpdatePlayerUi();
         });
     }
 
-    private void StopWatching()
+        private void StopWatching()
     {
         StopPlayerRefresh();
         var session = _session;
@@ -1099,6 +1326,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         _scanner?.Dispose();
         try { _multicast?.Release(); } catch { }
         if (_session is not null) _ = _session.DisposeAsync().AsTask();
+        _themedLogoBitmap?.Recycle();
+        _themedLogoBitmap = null;
         base.OnDestroy();
     }
     public void SurfaceCreated(ISurfaceHolder holder) => VideoOutput.Surface = holder.Surface;
