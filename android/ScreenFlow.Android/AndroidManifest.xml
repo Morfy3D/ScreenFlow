@@ -4,5 +4,15 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-  <application android:label="ScreenFlow" android:icon="@mipmap/ic_launcher" android:usesCleartextTraffic="true" android:supportsRtl="true" />
+
+  <!-- Capturadoras HDMI costumam aparecer como dispositivos USB UVC. O recurso é opcional: celulares sem USB Host
+       continuam podendo instalar e usar o visualizador de transmissões. A captura UVC ainda não está implementada. -->
+  <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+  <uses-feature android:name="android.hardware.touchscreen" android:required="true" />
+
+  <application
+    android:label="ScreenFlow"
+    android:icon="@mipmap/ic_launcher"
+    android:usesCleartextTraffic="true"
+    android:supportsRtl="true" />
 </manifest>
