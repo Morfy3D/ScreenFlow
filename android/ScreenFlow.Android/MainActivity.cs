@@ -342,8 +342,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
 
         Section(body, "Conectividade", "Estado detectado neste aparelho");
         var network = Card(body);
-        network.AddView(Label(_scanner?.LocalAddress is { } ip ? $"Rede local · {ip}" : "Aguardando endereço de rede", 14, Fg, true));
-        network.AddView(Label("A busca automática procura os anúncios ScreenFlow UDP 47802 e verifica a porta TCP 47801.", 12, Muted), Top(5));
+        network.AddView(Label(_scanner?.LocalAddress is { } ip ? $"Redes detectadas · {ip}" : "Aguardando endereços de rede", 14, Fg, true));
+        network.AddView(Label("Busca automaticamente em Wi-Fi, Ethernet e interfaces VPN visíveis ao Android, testando a porta TCP 47801 e ouvindo anúncios UDP 47802.", 12, Muted), Top(5));
         var refresh = SmallButton("Atualizar busca");
         refresh.Click += (_, _) => _scanner?.Rescan();
         network.AddView(refresh, Top(9));
@@ -366,11 +366,11 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private void BuildConnections(LinearLayout body)
     {
         Title(body, "Conexões", "Escolha um caminho de rede. O app só confirma conexão depois de estabelecer uma sessão real.");
-        Section(body, "1 · Rede local", "Descoberta automática no Wi-Fi ou Ethernet compartilhada");
+        Section(body, "1 · Busca automática", "LAN, Wi-Fi, Ethernet e interfaces VPN conectadas");
         var lan = Card(body);
         _lanStatus = Label("Procurando computadores ScreenFlow…", 13, Muted);
         lan.AddView(_lanStatus);
-        var rescan = SmallButton("Buscar novamente");
+        var rescan = SmallButton("Buscar em todas as redes");
         rescan.Click += (_, _) => _scanner?.Rescan();
         lan.AddView(rescan, Top(8));
         _lanHostList = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -388,10 +388,10 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         watch.Click += (_, _) => Connect(_ip.Text?.Trim() ?? "", int.TryParse(_port.Text, out var p) ? p : DefaultPort, _pin.Text);
         direct.AddView(watch, Top(11));
 
-        Section(body, "3 · Radmin VPN / Tailscale", "VPN externa conectada no Android");
+        Section(body, "3 · Radmin VPN / Tailscale", "A busca automática inclui rotas VPN visíveis ao Android");
         var vpn = Card(body);
         vpn.AddView(Label("Compatível como caminho IP", 14, Fg, true));
-        vpn.AddView(Label("Conecte a VPN pelo aplicativo oficial dela e informe aqui o IP virtual do PC. O ScreenFlow usa a rota existente, mas não instala nem administra essas VPNs.", 12, Muted), Top(6));
+        vpn.AddView(Label("Com a VPN conectada, o ScreenFlow procura em todas as interfaces e rotas específicas que o Android expõe. Rotas Tailscale amplas (100.64.0.0/10) não são varridas por inteiro; se um peer não aparecer, use o IP virtual dele na conexão direta.", 12, Muted), Top(6));
 
         Section(body, "4 · ScreenFlow Network", "Rede privada nativa do ScreenFlow");
         var privateNet = Card(body);
@@ -735,6 +735,58 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         parent.AddView(row, Top(7));
     }
 
+    private void RefreshAndroidNetworkRoutes()
+    {
+        var scanner = _scanner;
+        if (scanner is null) return;
+        scanner.ClearAndroidRoutes();
+
+        try
+        {
+            var connectivity = GetSystemService(ConnectivityService) as global::Android.Net.ConnectivityManager;
+            var networks = connectivity?.GetAllNetworks();
+            if (connectivity is null || networks is null) return;
+
+            foreach (var network in networks)
+            {
+                try
+                {
+                    var properties = connectivity.GetLinkProperties(network);
+                    if (properties is null) continue;
+                    var capabilities = connectivity.GetNetworkCapabilities(network);
+                    var isVpn = capabilities?.HasTransport(global::Android.Net.TransportType.Vpn) == true;
+                    var isWifi = capabilities?.HasTransport(global::Android.Net.TransportType.Wifi) == true;
+                    var interfaceName = properties.InterfaceName ?? "";
+                    var defaultLabel = isVpn ? "VPN" : isWifi ? "Wi-Fi" : "Ethernet";
+
+                    foreach (var route in properties.Routes)
+                    {
+                        var destination = route.Destination;
+                        var address = destination?.Address;
+                        if (address is not global::Java.Net.Inet4Address) continue;
+
+                        var addressText = address.HostAddress;
+                        if (string.IsNullOrWhiteSpace(addressText)) continue;
+                        var label = addressText.StartsWith("100.", StringComparison.Ordinal)
+                            || interfaceName.Contains("tailscale", StringComparison.OrdinalIgnoreCase)
+                            ? "Tailscale"
+                            : defaultLabel;
+
+                        scanner.AddAndroidRoute(addressText, destination!.PrefixLength, label);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    global::Android.Util.Log.Debug("ScreenFlow", $"Não foi possível ler rotas de uma rede Android: {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Debug("ScreenFlow", $"Não foi possível enumerar rotas VPN/LAN: {ex.Message}");
+        }
+    }
+
     private void StartScanner()
     {
         try
@@ -747,9 +799,24 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         catch { }
         _scanner = new LanScanner();
         _scanner.Changed += () => RunOnUiThread(RenderHosts);
+        RefreshAndroidNetworkRoutes();
         _scanner.Start();
         var timer = new Handler(Looper.MainLooper!);
-        void Tick() { if (!IsFinishing && !IsDestroyed) RenderHosts(); timer.PostDelayed(Tick, 3000); }
+        var refreshCounter = 0;
+        void Tick()
+        {
+            if (!IsFinishing && !IsDestroyed)
+            {
+                RenderHosts();
+                if (++refreshCounter >= 10)
+                {
+                    refreshCounter = 0;
+                    RefreshAndroidNetworkRoutes();
+                    _scanner?.Rescan();
+                }
+                timer.PostDelayed(Tick, 3000);
+            }
+        }
         timer.PostDelayed(Tick, 3000);
     }
 
@@ -758,9 +825,9 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         if (_lanHostList is null || _lanStatus is null || _scanner is null) return;
         var hosts = _scanner.Hosts;
         _lanHostList.RemoveAllViews();
-        _lanStatus.Text = _scanner.LocalAddress is null ? "Conecte o celular ao Wi-Fi da mesma rede do PC."
-            : hosts.Count == 0 ? $"Procurando em {_scanner.LocalAddress}… Inicie uma transmissão no PC."
-            : $"{hosts.Count} computador(es) encontrado(s).";
+        _lanStatus.Text = hosts.Count == 0
+            ? $"Buscando automaticamente em todas as redes: {_scanner.LocalAddress}. PCs precisam responder na porta 47801."
+            : $"{hosts.Count} computador(es) ScreenFlow encontrado(s) em LAN/VPN.";
         foreach (var host in hosts)
         {
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
@@ -771,7 +838,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
                 new LinearLayout.LayoutParams(Dp(9), Dp(9)) { RightMargin = Dp(8) });
             var texts = new LinearLayout(this) { Orientation = Orientation.Vertical };
             texts.AddView(Label(host.Name, 12, Fg, true));
-            texts.AddView(Label($"{host.Address}:{host.Port}{(host.PinRequired ? " · PIN" : "")}", 10, Muted));
+            texts.AddView(Label($"{host.Address}:{host.Port} · {host.NetworkName}{(host.PinRequired ? " · PIN" : "")}", 10, Muted));
             row.AddView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
             var watch = SmallButton("Assistir", primary: true);
             watch.Click += (_, _) =>
