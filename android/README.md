@@ -4,7 +4,7 @@ Aplicativo nativo Android (.NET 10) com painel mobile, temas completos, player c
 
 ## Estado desta versão
 
-**Versão em desenvolvimento: 0.4.0.**
+**Versão em desenvolvimento: 0.5.0.**
 
 ### Recursos funcionais no APK
 
@@ -60,6 +60,22 @@ O workflow Android valida a keystore antes de publicar. Builds de Pull Request p
 **Migração inicial da versão 0.3.0:** ela foi distribuída com uma assinatura temporária do CI. Ela não tem o certificado da nova keystore permanente. Portanto, para instalar a primeira versão assinada permanentemente, é necessário desinstalar a 0.3.0 e instalar a nova 0.4.0. Essa primeira remoção apaga os dados locais do app; depois que a 0.4.0 assinada estiver instalada, as atualizações seguintes serão feitas por cima e preservarão os dados.
 
 Guarde uma cópia privada do arquivo PKCS#12 e de suas senhas. Não envie o keystore ao GitHub como arquivo do repositório e não o inclua nos artefatos públicos.
+
+
+### Correções do player v0.5.0
+
+- O decoder MediaCodec recebe largura, altura e FPS reais enviados pelo host, e é recriado quando o perfil de vídeo muda.
+- A entrada do decoder não espera mais até 20 ms por um buffer, evitando que uma espera isolada ultrapasse o intervalo de um frame de 60 FPS.
+- A fila de frames continua descartando os mais antigos quando o decoder fica atrasado, em vez de criar uma fila de latência acumulada.
+- Play/pause local congela a imagem e silencia o áudio somente neste celular; a transmissão original e os demais espectadores continuam ao vivo. Retomar solicita um novo keyframe.
+- Quando o host publica uma mídia do Windows controlável, os comandos de play/pause, faixa e busca vão para essa mídia. A timeline aparece somente quando o host informa duração e permissão de seek. Hosts sem resposta moderna recebem seek direto em vez do comando SkipBy incompatível.
+- A qualidade agora é escolhida em campos separados de resolução e FPS, conforme as opções anunciadas pelo host, e a solicitação é fixa/manual (adaptive=false).
+- Barra inferior reorganizada em linhas dedicadas, com botões de transporte centralizados e volume separado.
+- Logo recolorida por tema sem tingir o fundo escuro do ícone.
+- O limite de FPS da sessão considera a taxa de atualização reportada pelo display do aparelho.
+- O diagnóstico do player mostra atraso de vídeo (latência unidirecional estimada) e ping (RTT) em campos distintos.
+
+**Limite técnico:** uma transmissão de tela ao vivo não tem histórico/DVR no protocolo atual. A pausa local congela somente o aparelho; a busca e os controles globais da mídia dependem de o Windows publicar uma sessão de mídia que aceite esses comandos.
 
 ## Conectar ao PC
 
