@@ -154,7 +154,7 @@ public sealed class LanScanner : IDisposable
         finally { _scanGate.Release(); }
     }
 
-    private static List<ScanSegment> GetScanSegments()
+    private List<ScanSegment> GetScanSegments()
     {
         var results = new Dictionary<string, ScanSegment>(StringComparer.OrdinalIgnoreCase);
         foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
