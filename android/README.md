@@ -1,20 +1,28 @@
 # ScreenFlow no celular (Android)
 
-Aplicativo nativo Android (.NET 10) com painel mobile, temas e visualizador das transmissões do ScreenFlow Desktop.
+Aplicativo nativo Android (.NET 10) com painel mobile, temas completos, player com controles sobre o vídeo e visualizador das transmissões do ScreenFlow Desktop.
 
 ## Estado desta versão
 
-**Versão em desenvolvimento: 0.2.0.** Esta versão amplia a interface mobile sem anunciar como pronta a infraestrutura que ainda não existe no Android.
+**Versão em desenvolvimento: 0.3.0.** Esta versão melhora a experiência de assistir e a identidade visual mobile. Ela não anuncia como pronta a infraestrutura de rede e captura que ainda exige implementações Android próprias.
 
 ### Recursos funcionais no APK
 
-- **Assistir a transmissões do PC:** vídeo H.264/HEVC pelo MediaCodec, áudio Opus pelo AudioTrack e sessão ViewerSession compartilhada com o desktop.
+- **Assistir transmissões do PC:** vídeo H.264/HEVC pelo MediaCodec, áudio Opus pelo AudioTrack e sessão ViewerSession compartilhada com o desktop.
 - **Descoberta LAN automática:** recebe anúncios UDP 47802 e procura computadores que aceitam conexões na porta TCP 47801.
 - **Conexão direta:** IP/hostname, porta e PIN, com persistência dos últimos dados usados.
 - **Identidade do host:** impressão digital e chave pública conhecidas são persistidas no Android. Mudanças de identidade pedem confirmação.
-- **Temas:** ScreenFlow (paleta oficial), Ocean, Violet e Claro. A escolha fica salva no dispositivo.
-- **Painel mobile:** navegação inferior entre Início, Conexões, Mídia e Ajustes, com logo/ícone ScreenFlow.
+- **Player sobre o vídeo:** painel inferior com estado da transmissão, volume local, seletor de qualidade, controles de mídia e barra de posição quando o host publica uma sessão de mídia que permite busca.
+- **Qualidade remota:** usa as opções anunciadas pelo host. A qualidade é escolhida pelo computador transmissor e pode afetar todos os espectadores da mesma transmissão.
+- **Controles de mídia do host:** play/pause, voltar/avançar 10 segundos e busca aparecem apenas quando o host oferece esses controles e a sessão de mídia permite a operação. Isso controla a mídia do computador (por exemplo, um vídeo do navegador), não pausa o transporte ao vivo do ScreenFlow.
+- **Volume local:** altera o volume do áudio reproduzido neste celular, sem mudar o volume dos demais espectadores.
+- **Temas oficiais:** as dez cores do desktop (Menta, Ciano, Azul, Violeta, Roxo, Rosa, Vermelho, Laranja, Amarelo e Verde), com modo claro e escuro. A logo e os destaques acompanham a cor selecionada.
+- **Painel mobile:** navegação entre Início, Conexões, Mídia e Ajustes.
 - **Consulta USB:** lista dispositivos USB conectados para diagnóstico inicial de compatibilidade com capturadoras.
+
+### Limites do player ao vivo
+
+A barra de posição só aparece quando o PC transmite uma sessão de mídia remota que informa duração, intervalo de busca e permissões. Uma transmissão de tela ao vivo não tem histórico/DVR no protocolo atual, então não existe como arrastar a posição para o passado. O controle de volume local e a escolha de qualidade continuam disponíveis conforme as permissões do host.
 
 ## Conectar ao PC
 
@@ -28,9 +36,9 @@ O app também pode usar uma rota fornecida por Radmin VPN, Tailscale ou outra VP
 
 ## O que ainda não está implementado no Android
 
-Estes módulos aparecem na interface como informação de compatibilidade, não como funções ativas:
+Estes módulos continuam pendentes e não devem ser confundidos com os recursos do player:
 
-- **ScreenFlow Network nativo:** falta o cliente Android do protocolo SF-NET, sinalização/ICE e integração com VpnService. A rede privada atual do Windows usa ScreenFlow.NetworkService e Wintun. O APK ainda não entra nessa rede por convite.
+- **ScreenFlow Network nativo (SF-NET):** falta o cliente Android do protocolo, sinalização/ICE e integração com VpnService. A rede privada atual do Windows usa ScreenFlow.NetworkService e Wintun. O APK ainda não entra nessa rede por convite.
 - **Transmitir a tela do celular para o PC:** falta a implementação host mobile com consentimento MediaProjection, captura, encoder H.264/HEVC, áudio opcional e envio pelo protocolo ScreenFlow.
 - **Câmera do celular como fonte de transmissão:** falta integração de câmera/captura no host mobile.
 - **HDMI de entrada:** o cabo HDMI comum não é entrada de vídeo em celulares. É necessária uma capturadora HDMI para USB UVC compatível com OTG; este APK ainda não contém captura/decodificação UVC. A listagem USB é apenas diagnóstico.
@@ -47,7 +55,7 @@ O app referencia ScreenFlow.Core e compila/linka o mesmo ViewerSession usado pel
 - VideoDecoder.cs: decodificação Android por MediaCodec e renderização direta na SurfaceView.
 - AudioPlayer.cs: decodificação Opus com Concentus e saída pelo AudioTrack.
 - LanScanner.cs: descoberta por anúncio UDP e teste de porta TCP na sub-rede.
-- MainActivity.cs: interface, temas, conexão direta, confirmação de identidade e player.
+- MainActivity.cs: interface, player overlay, controles remotos, temas e conexão direta.
 
 A interface não cria um túnel de rede por conta própria. Para a rede privada nativa funcionar no Android será necessário um VpnService e uma implementação Android interoperável com o protocolo e as regras de segurança do ScreenFlow Network.
 
@@ -60,7 +68,7 @@ O workflow Android (../.github/workflows/android.yml) executa:
 3. Instalação e abertura em emulador Android API 34.
 4. Captura da tela e coleta de logcat para identificar encerramentos inesperados.
 
-O smoke test no emulador confirma que o processo continua aberto; **não substitui teste em celular físico, teste de rede real, teste de vídeo HDMI/UVC ou validação de P2P**.
+O smoke test no emulador confirma que o processo continua aberto; **não substitui teste em celular físico, teste de rede real, teste de controles do host nem teste de HDMI/UVC ou P2P**.
 
 Para compilar localmente, com .NET 10, Java 17 e workload Android instalados:
 
