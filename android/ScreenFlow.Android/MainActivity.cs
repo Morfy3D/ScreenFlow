@@ -963,6 +963,13 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         if (_playerHandler is not null && _playerTick is not null) _playerHandler.RemoveCallbacks(_playerTick);
     }
 
+    private static bool TryGetSeekRange(MediaStateMessage media, out double start, out double end)
+    {
+        start = Math.Max(0, media.SeekStartSeconds);
+        end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
+        return media.Available && media.CanSeek && double.IsFinite(start) && double.IsFinite(end) && end > start;
+    }
+
     private void UpdatePlayerUi()
     {
         var session = _session;
@@ -981,7 +988,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         // O app de origem do Windows é controlável apenas quando o host publica mídia e permite a ação.
         // Sem isso, play/pause atua localmente no decoder/áudio deste celular.
         var canControlMedia = hasMedia;
-        var canSeek = canControlMedia && media.CanSeek && media.DurationSeconds > 0;
+        var canSeek = canControlMedia && TryGetSeekRange(media, out _, out _);
         _playerTimelineRow!.Visibility = canSeek ? ViewStates.Visible : ViewStates.Gone;
         _skipBackButton!.Enabled = canSeek;
         _skipForwardButton!.Enabled = canSeek;
@@ -1004,8 +1011,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
 
         if (canSeek && _mediaSeekBar is not null && !_mediaSeekBar.Pressed)
         {
-            var start = Math.Max(0, media.SeekStartSeconds);
-            var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
+            TryGetSeekRange(media, out var start, out var end);
             var pos = Math.Clamp(session.MediaPosition, start, end);
             _mediaSeekBar.Progress = end > start ? (int)Math.Round((pos - start) / (end - start) * 1000) : 0;
             _playerPosition!.Text = FormatTime(pos);
@@ -1035,10 +1041,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         if (_session is not { } session || _mediaSeekBar is null) return;
         var media = session.Media;
-        if (!session.RemoteAvailable || !session.RemoteState.CanControlMedia || !media.Available || !media.CanSeek) return;
-        var start = Math.Max(0, media.SeekStartSeconds);
-        var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
-        if (end <= start) return;
+        if (!session.RemoteAvailable || !session.RemoteState.CanControlMedia || !TryGetSeekRange(media, out var start, out var end)) return;
         var position = start + (end - start) * _mediaSeekBar.Progress / 1000.0;
         _ = SendMediaCommandAsync(MediaCommandMessage.Seek, position);
     }
@@ -1073,9 +1076,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         {
             // Compatibilidade com hosts antigos: mandam Seek direto, sem depender de MediaCommandResult.
             var media = session.Media;
-            var start = Math.Max(0, media.SeekStartSeconds);
-            var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
-            if (!media.CanSeek || end <= start) return false;
+            if (!TryGetSeekRange(media, out var start, out var end)) return false;
             position = Math.Clamp(session.MediaPosition + delta, start, end);
             sentCommand = MediaCommandMessage.Seek;
         }
@@ -1096,9 +1097,9 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         var session = _session;
         if (session is null) return;
-        if (!session.Media.CanSeek)
+        if (!TryGetSeekRange(session.Media, out _, out _))
         {
-            Toast.MakeText(this, "A mídia do PC não oferece busca. Transmissão ao vivo não tem DVR.", ToastLength.Short)!.Show();
+            Toast.MakeText(this, "A mídia do PC não oferece uma faixa de busca. Transmissão ao vivo sem DVR não pode voltar no tempo.", ToastLength.Short)!.Show();
             return;
         }
         await SendMediaCommandAsync(MediaCommandMessage.SkipBy, delta: delta);
