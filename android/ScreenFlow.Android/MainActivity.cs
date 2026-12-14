@@ -581,7 +581,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var flags = PendingIntentFlags.UpdateCurrent;
         if (Build.VERSION.SdkInt >= BuildVersionCodes.S) flags |= PendingIntentFlags.Mutable;
         using var statusIntent = PendingIntent.GetBroadcast(this, sessionId, callback, flags);
-        installer.OpenSession(sessionId)!.Commit(statusIntent.IntentSender);
+        using var commitSession = installer.OpenSession(sessionId);
+        commitSession.Commit(statusIntent.IntentSender);
     }
 
 
