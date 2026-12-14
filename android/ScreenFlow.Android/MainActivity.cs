@@ -420,7 +420,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         updates.AddView(_installedVersionLabel);
         _updateStatusLabel = Label("Consulte o GitHub para verificar se existe uma versão mais recente.", 12, Fg);
         updates.AddView(_updateStatusLabel, Top(8));
-        _updateProgressBar = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal)
+        _updateProgressBar = new ProgressBar(this, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal)
         {
             Indeterminate = false,
             Max = 100,
@@ -451,7 +451,14 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private (long Code, string Name) InstalledAppVersion()
     {
         var info = PackageManager!.GetPackageInfo(PackageName!, PackageInfoFlags.MetaData)!;
-        return (info.VersionCode, info.VersionName ?? "desconhecida");
+        return (GetPackageVersionCode(info), info.VersionName ?? "desconhecida");
+    }
+
+    private static long GetPackageVersionCode(PackageInfo info)
+    {
+        return Build.VERSION.SdkInt >= BuildVersionCodes.P
+            ? info.LongVersionCode
+            : info.VersionCode;
     }
 
     private async Task CheckForUpdatesAsync()
@@ -524,11 +531,12 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             var archive = PackageManager!.GetPackageArchiveInfo(path, PackageInfoFlags.MetaData);
             if (archive is null || !string.Equals(archive.PackageName, PackageName, StringComparison.Ordinal))
                 throw new InvalidDataException("O APK baixado não pertence ao aplicativo ScreenFlow.");
-            if (archive.VersionCode != update.VersionCode || !string.Equals(archive.VersionName, update.VersionName, StringComparison.Ordinal))
+            var archiveVersionCode = GetPackageVersionCode(archive);
+            if (archiveVersionCode != update.VersionCode || !string.Equals(archive.VersionName, update.VersionName, StringComparison.Ordinal))
                 throw new InvalidDataException("A versão interna do APK não corresponde aos metadados publicados.");
 
             var installed = InstalledAppVersion();
-            if (archive.VersionCode <= installed.Code)
+            if (archiveVersionCode <= installed.Code)
             {
                 _updateStatusLabel.Text = "O APK publicado não é mais recente que a versão instalada.";
                 return;
