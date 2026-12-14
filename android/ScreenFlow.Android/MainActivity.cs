@@ -786,7 +786,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         });
     }
 
-        private void StopWatching()
+    private void StopWatching()
     {
         StopPlayerRefresh();
         var session = _session;
@@ -825,13 +825,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         catch { Toast.MakeText(this, "Não foi possível abrir o link.", ToastLength.Short)!.Show(); }
     }
 
-        private void OpenUrl(string url)
-    {
-        try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url))); }
-        catch { Toast.MakeText(this, "Não foi possível abrir o link.", ToastLength.Short)!.Show(); }
-    }
-
-    private Task<bool> Confirm(HostIdentityCheck check)
+        private Task<bool> Confirm(HostIdentityCheck check)
     {
         if (check.Decision is HostTrustDecision.Match or HostTrustDecision.New) return Task.FromResult(true);
         var result = new TaskCompletionSource<bool>();
