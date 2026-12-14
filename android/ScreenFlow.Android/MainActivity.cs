@@ -6,6 +6,8 @@ using Android.Views;
 using Android.Widget;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Security;
+using ScreenFlow.Core.Settings;
+using ScreenFlow.Core.Protocol;
 using ScreenFlow.Infrastructure.Media;
 using ScreenFlow.Infrastructure.Session;
 
@@ -19,15 +21,78 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private const int DefaultPort = 47801;
 
     private sealed record ThemeOption(string Id, string Name, string Bg, string Surface, string Card, string Text, string Muted, string Accent, string Accent2, string Success, string Warning);
-    private static readonly ThemeOption[] Themes =
-    [
-        new("screenflow", "ScreenFlow", "#071525", "#0D2033", "#102A40", "#F4F9FF", "#A9BFD3", "#22E0D0", "#8B6CFF", "#43D9A3", "#F3B85C"),
-        new("ocean", "Ocean", "#071A27", "#0B2B3B", "#10394B", "#F0FAFF", "#9FC2D2", "#36C6E8", "#3D8BFF", "#4ED4B0", "#F4BF62"),
-        new("violet", "Violet", "#100D23", "#1B1635", "#26204A", "#F7F3FF", "#B8AED7", "#B49BFF", "#8B6CFF", "#62D8BC", "#F3B86A"),
-        new("light", "Claro", "#F2F5FA", "#FFFFFF", "#E8EEF6", "#17243A", "#65758B", "#087F91", "#6550C8", "#168A65", "#A66A12")
-    ];
+    private static readonly IReadOnlyList<ColorTheme> Themes = ColorThemes.All;
+
+    private ThemeOption T => MakeTheme(ColorThemes.Resolve(_themeId), _darkTheme);
+    private bool _darkTheme = true;
+    private static string Hex(uint argb) => $"#{argb & 0x00FFFFFF:X6}";
+    private ThemeOption MakeTheme(ColorTheme theme, bool dark)
+    {
+        var palette = ColorThemes.Palette(theme, dark);
+        string Solid(string key, string fallback)
+        {
+            if (theme.Id == "menta") return fallback;
+            return palette.Solids.TryGetValue(key, out var value) ? Hex(value) : fallback;
+        }
+        var accent = theme.Accent;
+        if (theme.Id == "menta" && !dark) accent = 0xFF1FD99A;
+        var accent2 = palette.Gradients.TryGetValue("AccentGradient", out var stops) && stops.Length > 1
+            ? Hex(stops[1]) : "#22D3EE";
+        return new ThemeOption(theme.Id, theme.Name,
+            Solid("Background", dark ? "#090E1C" : "#E8EDF5"),
+            Solid("Surface", dark ? "#101932" : "#FFFFFF"),
+            Solid("SurfaceRaised", dark ? "#16213F" : "#F0F3F9"),
+            Solid("Text", dark ? "#F2F6FF" : "#0D1426"),
+            Solid("TextMuted", dark ? "#A9B4CF" : "#435069"),
+            Hex(accent), accent2,
+            dark ? "#2EE6A6" : "#0FA872",
+            dark ? "#FFB547" : "#D98A00");
+    }
 
     private FrameLayout _root = null!, _content = null!, _player = null!;
+    private LinearLayout _shell = null!, _bottomNav = null!;
+    private TextView _overlay = null!;
+    private ImageView? _brandLogo;
+    private TextView? _brandTitle, _brandSubtitle;
+    private LinearLayout? _playerBar, _playerTimelineRow;
+    private TextView? _playerMediaTitle, _playerMediaSubtitle, _playerPosition, _playerDuration;
+    private Button? _playPauseButton, _skipBackButton, _skipForwardButton, _qualityButton;
+    private SeekBar? _mediaSeekBar, _volumeSeekBar;
+    private bool _syncingMediaSeek;
+    private float _lastNonZeroVolume = 1f;
+    private long _seekRequestId;
+    private Handler? _playerHandler;
+    private Action? _playerTick;
+    private TextView? _lanStatus;
+    private LinearLayout? _lanHostList;
+    private EditText? _ip, _port, _pin, _name;
+    private ViewerSession? _session;
+    private LanScanner? _scanner;
+    private global::Android.Net.Wifi.WifiManager.MulticastLock? _multicast;
+    private string? _streamId;
+    private string _page = "home", _themeId = "menta";
+    private global::Android.Graphics.Color C(string value) => global::Android.Graphics.Color.ParseColor(value);
+    private global::Android.Graphics.Color Bg => ThemeColor("Background", T.Bg);
+    private global::Android.Graphics.Color Surface => ThemeColor("Surface", T.Surface);
+    private global::Android.Graphics.Color CardColor => ThemeColor("SurfaceRaised", T.Card);
+    private global::Android.Graphics.Color Fg => ThemeColor("Text", T.Text);
+    private global::Android.Graphics.Color Muted => ThemeColor("TextMuted", T.Muted);
+    private global::Android.Graphics.Color Accent => C(T.Accent);
+    private global::Android.Graphics.Color Accent2 => C(T.Accent2);
+    private global::Android.Graphics.Color Success => C(T.Success);
+    private global::Android.Graphics.Color Warning => C(T.Warning);
+
+    private global::Android.Graphics.Color ThemeColor(string key, string fallback)
+    {
+        var theme = ColorThemes.Resolve(_themeId);
+        if (theme.Id != "menta")
+        {
+            var palette = ColorThemes.Palette(theme, _darkTheme);
+            if (palette.Solids.TryGetValue(key, out var argb))
+                return global::Android.Graphics.Color.Argb((int)(argb >> 24), (int)((argb >> 16) & 255), (int)((argb >> 8) & 255), (int)(argb & 255));
+        }
+        return C(fallback);
+    }    private FrameLayout _root = null!, _content = null!, _player = null!;
     private LinearLayout _shell = null!, _bottomNav = null!;
     private TextView _overlay = null!;
     private TextView? _lanStatus;
@@ -54,8 +119,16 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         base.OnCreate(savedInstanceState);
         var prefs = GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!;
-        _themeId = prefs.GetString("theme", "screenflow") ?? "screenflow";
-        if (!Themes.Any(x => x.Id == _themeId)) _themeId = "screenflow";
+        var legacyTheme = prefs.GetString("theme", null);
+        _darkTheme = prefs.GetString("themeMode", legacyTheme == "light" ? "light" : "dark") != "light";
+        _themeId = prefs.GetString("colorTheme", legacyTheme switch
+        {
+            "ocean" => "ciano",
+            "violet" => "violeta",
+            "screenflow" or "light" or null => "menta",
+            _ => legacyTheme
+        }) ?? "menta";
+        if (!Themes.Any(x => x.Id == _themeId)) _themeId = "menta";
 
         _root = new FrameLayout(this);
         _shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -71,16 +144,27 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
 
         _player = new FrameLayout(this) { Visibility = ViewStates.Gone };
         _player.SetBackgroundColor(global::Android.Graphics.Color.Black);
-        var surface = new SurfaceView(this);
+        var surface = new SurfaceView(this) { Clickable = true };
         surface.Holder!.AddCallback(this);
+        surface.Click += (_, _) =>
+        {
+            if (_playerBar is not null)
+                _playerBar.Visibility = _playerBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible;
+        };
         _player.AddView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        _overlay = Label("Conectando…", 12, global::Android.Graphics.Color.White);
+        _overlay = Label("Conectando…", 12, global::Android.Graphics.Color.White, true);
         _overlay.SetShadowLayer(4, 0, 0, global::Android.Graphics.Color.Black);
         _overlay.SetPadding(Dp(12), Dp(8), Dp(12), Dp(8));
         _player.AddView(_overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.Left));
-        var close = SmallButton("Fechar");
+        var close = SmallButton("✕");
         close.Click += (_, _) => StopWatching();
-        _player.AddView(close, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.Right));
+        var closeParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.Right);
+        closeParams.SetMargins(0, Dp(5), Dp(7), 0);
+        _player.AddView(close, closeParams);
+        _playerBar = BuildPlayerControls();
+        var barParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom);
+        barParams.SetMargins(Dp(8), 0, Dp(8), Dp(8));
+        _player.AddView(_playerBar, barParams);
         _root.AddView(_player, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         SetContentView(_root);
 
@@ -93,33 +177,39 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         header.SetGravity(GravityFlags.CenterVertical);
-        header.SetPadding(Dp(17), Dp(15), Dp(17), Dp(12));
-        var logo = new ImageView(this);
-        logo.SetImageResource(Resource.Mipmap.ic_launcher);
-        logo.SetScaleType(ImageView.ScaleType.FitCenter);
-        header.AddView(logo, new LinearLayout.LayoutParams(Dp(43), Dp(43)) { RightMargin = Dp(10) });
+        header.SetPadding(Dp(17), Dp(13), Dp(17), Dp(12));
+        _brandLogo = new ImageView(this);
+        _brandLogo.SetImageResource(Resource.Mipmap.ic_launcher);
+        _brandLogo.SetScaleType(ImageView.ScaleType.FitCenter);
+        header.AddView(_brandLogo, new LinearLayout.LayoutParams(Dp(43), Dp(43)) { RightMargin = Dp(10) });
         var brand = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        var title = Label("SCREENFLOW", 18, Fg, true);
-        title.LetterSpacing = .08f;
-        brand.AddView(title);
-        brand.AddView(Label("REMOTE • STREAM • CONNECT", 9, Muted, true));
+        _brandTitle = Label("SCREENFLOW", 18, Fg, true);
+        _brandTitle.LetterSpacing = .08f;
+        _brandSubtitle = Label("REMOTE • STREAM • CONNECT", 9, Muted, true);
+        brand.AddView(_brandTitle);
+        brand.AddView(_brandSubtitle);
         header.AddView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
-        var theme = SmallButton("◐ Tema");
+        var theme = SmallButton("◐ Aparência");
         theme.Click += (_, _) => ShowPage("themes");
         header.AddView(theme);
         return header;
     }
 
-    private void ApplyWindowTheme()
+        private void ApplyWindowTheme()
     {
         Window!.SetStatusBarColor(Bg);
         Window.SetNavigationBarColor(Bg);
-        Window.DecorView!.SystemUiVisibility = _themeId == "light"
-            ? (StatusBarVisibility)View.SystemUiFlagLightStatusBar : StatusBarVisibility.Visible;
+        Window.DecorView!.SystemUiVisibility = _darkTheme
+            ? StatusBarVisibility.Visible
+            : (StatusBarVisibility)View.SystemUiFlagLightStatusBar;
         _shell?.SetBackgroundColor(Bg);
+        _bottomNav?.SetBackgroundColor(Surface);
+        _brandLogo?.SetColorFilter(Accent, global::Android.Graphics.PorterDuff.Mode.SrcIn);
+        _brandTitle?.SetTextColor(Fg);
+        _brandSubtitle?.SetTextColor(Muted);
     }
 
-    private void ShowPage(string page)
+        private void ShowPage(string page)
     {
         _page = page;
         _lanStatus = null; _lanHostList = null; _ip = null; _port = null; _pin = null; _name = null;
@@ -275,22 +365,36 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
 
     private void BuildThemes(LinearLayout body)
     {
-        Title(body, "Temas", "Escolha as cores do ScreenFlow no celular.");
+        Title(body, "Aparência", "As mesmas 10 cores e modos claro/escuro do ScreenFlow para PC.");
+        Section(body, "Modo de exibição", "O modo muda fundos, superfícies e contraste.");
+        var mode = Card(body);
+        var modeRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var dark = PrimaryButton(_darkTheme ? "✓ Escuro" : "Escuro");
+        var light = PrimaryButton(!_darkTheme ? "✓ Claro" : "Claro");
+        dark.Click += (_, _) => SetDarkMode(true);
+        light.Click += (_, _) => SetDarkMode(false);
+        modeRow.AddView(dark, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1) { RightMargin = Dp(6) });
+        modeRow.AddView(light, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1) { LeftMargin = Dp(6) });
+        mode.AddView(modeRow);
+
+        Section(body, "Cor de destaque", "A logo, os botões, os indicadores e os degradês acompanham a cor escolhida.");
         foreach (var theme in Themes)
         {
+            var option = MakeTheme(theme, _darkTheme);
             var card = Card(body);
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             row.SetGravity(GravityFlags.CenterVertical);
             var preview = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            preview.SetGravity(GravityFlags.CenterVertical);
             preview.SetPadding(Dp(7), Dp(7), Dp(7), Dp(7));
-            preview.Background = Rounded(C(theme.Bg), 10);
-            preview.AddView(new View(this) { Background = Rounded(C(theme.Accent), 7) }, new LinearLayout.LayoutParams(Dp(17), Dp(29)) { RightMargin = Dp(4) });
-            preview.AddView(new View(this) { Background = Rounded(C(theme.Accent2), 7) }, new LinearLayout.LayoutParams(Dp(17), Dp(29)) { RightMargin = Dp(4) });
-            preview.AddView(new View(this) { Background = Rounded(C(theme.Surface), 7) }, new LinearLayout.LayoutParams(Dp(17), Dp(29)));
+            preview.Background = Rounded(C(option.Bg), 10);
+            preview.AddView(new View(this) { Background = Rounded(C(option.Accent), 7) }, new LinearLayout.LayoutParams(Dp(17), Dp(29)) { RightMargin = Dp(4) });
+            preview.AddView(new View(this) { Background = Rounded(C(option.Accent2), 7) }, new LinearLayout.LayoutParams(Dp(17), Dp(29)) { RightMargin = Dp(4) });
+            preview.AddView(new View(this) { Background = Rounded(C(option.Surface), 7) }, new LinearLayout.LayoutParams(Dp(17), Dp(29)));
             row.AddView(preview, new LinearLayout.LayoutParams(Dp(84), Dp(43)) { RightMargin = Dp(10) });
             var labels = new LinearLayout(this) { Orientation = Orientation.Vertical };
             labels.AddView(Label(theme.Name, 14, Fg, true));
-            labels.AddView(Label(theme.Id == "screenflow" ? "Paleta oficial" : theme.Id == "light" ? "Tema claro" : "Tema escuro", 10, Muted));
+            labels.AddView(Label(theme.Id == "menta" ? "Padrão ScreenFlow" : $"Cor {theme.Name.ToLowerInvariant()}", 10, Muted));
             row.AddView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
             var apply = SmallButton(_themeId == theme.Id ? "Ativo" : "Aplicar", primary: _themeId != theme.Id);
             apply.Click += (_, _) => SetTheme(theme.Id);
@@ -298,10 +402,10 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             card.AddView(row);
         }
         var note = Card(body);
-        note.AddView(Label("A escolha fica salva no aparelho e é reaplicada quando o aplicativo abre novamente.", 12, Muted));
+        note.AddView(Label("A seleção fica salva no aparelho. A logo do aplicativo recebe o tom ativo, sem precisar trocar o arquivo do ícone.", 12, Muted));
     }
 
-    private void BuildSettings(LinearLayout body)
+        private void BuildSettings(LinearLayout body)
     {
         Title(body, "Ajustes", "Preferências locais do aplicativo.");
         var prefs = GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!;
@@ -450,8 +554,9 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var name = string.IsNullOrWhiteSpace(_name?.Text) ? prefs.GetString("name", Build.Model ?? "Celular") : _name?.Text?.Trim();
         prefs.Edit()!.PutString("host", host)!.PutString("port", port.ToString())!.PutString("name", name)!.Apply();
         var size = Resources!.DisplayMetrics!;
+        var initialVolume = Math.Clamp(prefs.GetInt("viewerVolume", 100), 0, 100) / 100f;
         var options = new ViewerOptions(host, port, string.IsNullOrWhiteSpace(name) ? "Celular" : name!, string.IsNullOrWhiteSpace(pin) ? null : pin.Trim(),
-            1f, VideoDecoder.Supported(), Math.Max(size.WidthPixels, size.HeightPixels), Math.Min(size.WidthPixels, size.HeightPixels), 60, StreamId: _streamId);
+            initialVolume, VideoDecoder.Supported(), Math.Max(size.WidthPixels, size.HeightPixels), Math.Min(size.WidthPixels, size.HeightPixels), 60, StreamId: _streamId);
         var session = new ViewerSession(options)
         {
             PinProvider = _ => Ask("PIN do PC", "O computador pediu um PIN.", true),
@@ -461,19 +566,250 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         session.StateChanged += (state, message) => RunOnUiThread(() =>
         {
             _overlay.Text = $"{state}: {message}";
+            UpdatePlayerUi();
             if (state is ConnectionState.Error or ConnectionState.Closed) StopWatching();
         });
-        session.StatisticsUpdated += stats => RunOnUiThread(() => _overlay.Text = $"{stats.Fps:0} fps · {stats.LatencyMs:0} ms");
+        session.StatisticsUpdated += stats => RunOnUiThread(() =>
+        {
+            _overlay.Text = $"{stats.Fps:0} fps · {stats.LatencyMs:0} ms";
+            UpdatePlayerUi();
+        });
+        session.RemoteChanged += () => RunOnUiThread(UpdatePlayerUi);
+        session.ConfigChanged += _ => RunOnUiThread(UpdatePlayerUi);
         _session = session;
+        _lastNonZeroVolume = initialVolume > 0 ? initialVolume : 1f;
         RequestedOrientation = ScreenOrientation.SensorLandscape;
         Window!.AddFlags(WindowManagerFlags.KeepScreenOn | WindowManagerFlags.Fullscreen);
         _shell.Visibility = ViewStates.Gone;
         _player.Visibility = ViewStates.Visible;
+        if (_playerBar is not null) _playerBar.Visibility = ViewStates.Visible;
+        UpdatePlayerUi();
+        StartPlayerRefresh();
         session.Start();
     }
 
-    private void StopWatching()
+    private LinearLayout BuildPlayerControls()
     {
+        var panel = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        panel.SetPadding(Dp(12), Dp(9), Dp(12), Dp(8));
+        var bg = new global::Android.Graphics.Drawables.GradientDrawable();
+        bg.SetColor(global::Android.Graphics.Color.Argb(236, 10, 15, 29));
+        bg.SetCornerRadius(Dp(16));
+        bg.SetStroke(Dp(1), global::Android.Graphics.Color.Argb(90, 255, 255, 255));
+        panel.Background = bg;
+
+        var heading = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        heading.SetGravity(GravityFlags.CenterVertical);
+        var info = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        _playerMediaTitle = Label("AO VIVO · ScreenFlow", 13, global::Android.Graphics.Color.White, true);
+        _playerMediaSubtitle = Label("Aguardando dados da transmissão…", 10, global::Android.Graphics.Color.Rgb(175, 187, 205));
+        info.AddView(_playerMediaTitle);
+        info.AddView(_playerMediaSubtitle, Top(2));
+        heading.AddView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        _qualityButton = SmallButton("Qualidade");
+        _qualityButton.Click += (_, _) => ShowQualityPicker();
+        heading.AddView(_qualityButton);
+        panel.AddView(heading);
+
+        _playerTimelineRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _playerTimelineRow.SetGravity(GravityFlags.CenterVertical);
+        _playerPosition = Label("00:00", 10, global::Android.Graphics.Color.White, true);
+        _playerDuration = Label("LIVE", 10, global::Android.Graphics.Color.White, true);
+        _playerTimelineRow.AddView(_playerPosition, new LinearLayout.LayoutParams(Dp(42), ViewGroup.LayoutParams.WrapContent));
+        _mediaSeekBar = new SeekBar(this) { Max = 1000, Progress = 0 };
+        _mediaSeekBar.ProgressChanged += (_, e) =>
+        {
+            if (e.FromUser && _playerPosition is not null && _session?.Media is { } media)
+            {
+                var end = media.SeekEndSeconds > media.SeekStartSeconds ? media.SeekEndSeconds : media.DurationSeconds;
+                var start = media.SeekStartSeconds;
+                _playerPosition.Text = FormatTime(start + (end - start) * e.Progress / 1000.0);
+            }
+        };
+        _mediaSeekBar.StopTrackingTouch += (_, _) => CommitMediaSeek();
+        _playerTimelineRow.AddView(_mediaSeekBar, new LinearLayout.LayoutParams(0, Dp(34), 1));
+        _playerTimelineRow.AddView(_playerDuration, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(4) });
+        panel.AddView(_playerTimelineRow, Top(4));
+
+        var controls = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        controls.SetGravity(GravityFlags.CenterVertical);
+        _skipBackButton = SmallButton("−10");
+        _skipBackButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.SkipBy, delta: -10);
+        _playPauseButton = SmallButton("▶", primary: true);
+        _playPauseButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.PlayPause);
+        _skipForwardButton = SmallButton("+10");
+        _skipForwardButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.SkipBy, delta: 10);
+        controls.AddView(_skipBackButton);
+        controls.AddView(_playPauseButton, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(5), RightMargin = Dp(5) });
+        controls.AddView(_skipForwardButton);
+
+        var volumeIcon = Label("◖", 18, global::Android.Graphics.Color.White, true);
+        controls.AddView(volumeIcon, new LinearLayout.LayoutParams(Dp(25), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(9) });
+        _volumeSeekBar = new SeekBar(this) { Max = 100, Progress = 100 };
+        _volumeSeekBar.ProgressChanged += (_, e) =>
+        {
+            if (!e.FromUser || _session is null) return;
+            var volume = e.Progress / 100f;
+            _session.Volume = volume;
+            if (volume > 0) _lastNonZeroVolume = volume;
+            GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!.PutInt("viewerVolume", e.Progress)!.Apply();
+        };
+        controls.AddView(_volumeSeekBar, new LinearLayout.LayoutParams(0, Dp(34), 1));
+        var mute = SmallButton("M");
+        mute.Click += (_, _) =>
+        {
+            if (_session is null) return;
+            var next = _session.Volume > 0 ? 0f : _lastNonZeroVolume;
+            if (_session.Volume > 0) _lastNonZeroVolume = _session.Volume;
+            _session.Volume = next;
+            if (_volumeSeekBar is not null) _volumeSeekBar.Progress = (int)Math.Round(next * 100);
+            GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!.PutInt("viewerVolume", (int)Math.Round(next * 100))!.Apply();
+        };
+        controls.AddView(mute, new LinearLayout.LayoutParams(Dp(40), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3) });
+        var hide = SmallButton("⤢");
+        hide.Click += (_, _) =>
+        {
+            if (_playerBar is not null) _playerBar.Visibility = ViewStates.Gone;
+            Toast.MakeText(this, "Toque no vídeo para mostrar os controles.", ToastLength.Short)!.Show();
+        };
+        controls.AddView(hide, new LinearLayout.LayoutParams(Dp(43), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(4) });
+        panel.AddView(controls, Top(5));
+        return panel;
+    }
+
+    private void StartPlayerRefresh()
+    {
+        _playerHandler ??= new Handler(Looper.MainLooper!);
+        _playerTick ??= () =>
+        {
+            if (_session is null || _player.Visibility != ViewStates.Visible) return;
+            UpdatePlayerUi();
+            _playerHandler?.PostDelayed(_playerTick, 500);
+        };
+        _playerHandler.PostDelayed(_playerTick, 250);
+    }
+
+    private void StopPlayerRefresh()
+    {
+        if (_playerHandler is not null && _playerTick is not null) _playerHandler.RemoveCallbacks(_playerTick);
+    }
+
+    private void UpdatePlayerUi()
+    {
+        var session = _session;
+        if (session is null || _playerMediaTitle is null) return;
+        var media = session.Media;
+        var state = session.RemoteState;
+        var config = session.Config;
+        var hasMedia = media.Available;
+        _playerMediaTitle.Text = hasMedia
+            ? (string.IsNullOrWhiteSpace(media.Title) ? media.AppName : media.Title)
+            : $"AO VIVO · {session.HostName}";
+        _playerMediaSubtitle!.Text = hasMedia
+            ? $"{media.AppName}{(string.IsNullOrWhiteSpace(media.Artist) ? "" : " · " + media.Artist)}"
+            : config is null ? "Transmissão do computador" : $"{config.Width}×{config.Height} · {config.Fps} FPS · {config.Codec}";
+        var canControlMedia = session.RemoteAvailable && state.CanControlMedia && hasMedia;
+        var canSeek = canControlMedia && media.CanSeek && session.HostConfirmsSeek && media.DurationSeconds > 0;
+        _playerTimelineRow!.Visibility = canSeek ? ViewStates.Visible : ViewStates.Gone;
+        _skipBackButton!.Enabled = canControlMedia && media.CanSeek && session.HostConfirmsSeek;
+        _skipForwardButton!.Enabled = _skipBackButton.Enabled;
+        _playPauseButton!.Enabled = canControlMedia && media.CanPlayPause;
+        _playPauseButton.Text = media.Playing ? "Ⅱ" : "▶";
+        _qualityButton!.Enabled = session.RemoteAvailable && state.CanChangeQuality;
+        var quality = config is not null ? $"{config.Width}p · {config.Fps} FPS" : state.Resolution.Length > 0 ? $"{state.Resolution} · {state.Fps} FPS" : "Qualidade";
+        _qualityButton.Text = quality;
+        if (_volumeSeekBar is not null && !_volumeSeekBar.Pressed)
+            _volumeSeekBar.Progress = (int)Math.Round(session.Volume * 100);
+        if (canSeek && _mediaSeekBar is not null && !_mediaSeekBar.Pressed)
+        {
+            var start = media.SeekStartSeconds;
+            var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
+            var pos = Math.Clamp(session.MediaPosition, start, end);
+            _syncingMediaSeek = true;
+            _mediaSeekBar.Progress = end > start ? (int)Math.Round((pos - start) / (end - start) * 1000) : 0;
+            _syncingMediaSeek = false;
+            _playerPosition!.Text = FormatTime(pos);
+            _playerDuration!.Text = FormatTime(end);
+        }
+    }
+
+    private static string FormatTime(double seconds)
+    {
+        var time = TimeSpan.FromSeconds(Math.Max(0, double.IsFinite(seconds) ? seconds : 0));
+        return time.TotalHours >= 1 ? $"{(int)time.TotalHours}:{time.Minutes:00}:{time.Seconds:00}" : $"{(int)time.TotalMinutes:00}:{time.Seconds:00}";
+    }
+
+    private void CommitMediaSeek()
+    {
+        if (_session is not { } session || _mediaSeekBar is null) return;
+        var media = session.Media;
+        if (!session.RemoteAvailable || !session.RemoteState.CanControlMedia || !media.CanSeek || !session.HostConfirmsSeek) return;
+        var start = media.SeekStartSeconds;
+        var end = media.SeekEndSeconds > start ? media.SeekEndSeconds : media.DurationSeconds;
+        if (end <= start) return;
+        var position = start + (end - start) * _mediaSeekBar.Progress / 1000.0;
+        SendMediaCommand(MediaCommandMessage.Seek, position: position);
+    }
+
+    private async void SendMediaCommand(string command, double position = 0, double delta = 0)
+    {
+        var session = _session;
+        if (session is null) return;
+        var ok = await session.SendMediaCommandAsync(command, position, Interlocked.Increment(ref _seekRequestId), delta);
+        RunOnUiThread(() =>
+        {
+            if (!ok) Toast.MakeText(this, "O host não permite esse controle de mídia.", ToastLength.Short)!.Show();
+            UpdatePlayerUi();
+        });
+    }
+
+    private void ShowQualityPicker()
+    {
+        var session = _session;
+        if (session is null || !session.RemoteAvailable || !session.RemoteState.CanChangeQuality)
+        {
+            Toast.MakeText(this, "O host não liberou a alteração de qualidade.", ToastLength.Short)!.Show();
+            return;
+        }
+        var state = session.RemoteState;
+        var options = state.CameraQualities.Length > 0
+            ? state.CameraQualities
+            : state.Resolutions.SelectMany(resolution => state.FrameRates.Select(fps => new RemoteQuality(resolution, fps))).ToArray();
+        options = options.DistinctBy(q => (q.Resolution, q.Fps)).ToArray();
+        if (options.Length == 0)
+        {
+            Toast.MakeText(this, "O host não informou outras qualidades disponíveis.", ToastLength.Short)!.Show();
+            return;
+        }
+        var labels = options.Select(q => $"{q.Resolution} · {q.Fps} FPS").ToArray();
+        var builder = new AlertDialog.Builder(this);
+        builder.SetTitle("Qualidade da transmissão");
+        builder.SetMessage("A mudança de qualidade vale para todos que estão assistindo a esta transmissão.");
+        builder.SetItems(labels, (_, e) => _ = ApplyQualityAsync(options[e.Which], false));
+        builder.SetNeutralButton("Automática", (_, _) =>
+        {
+            var current = options.FirstOrDefault(q => q.Resolution == state.Resolution && q.Fps == state.Fps) ?? options[0];
+            _ = ApplyQualityAsync(current, true);
+        });
+        builder.SetNegativeButton("Fechar", (_, _) => { });
+        builder.Show();
+    }
+
+    private async Task ApplyQualityAsync(RemoteQuality quality, bool adaptive)
+    {
+        var session = _session;
+        if (session is null) return;
+        var ok = await session.RequestQualityAsync(quality.Resolution, quality.Fps, adaptive);
+        RunOnUiThread(() =>
+        {
+            Toast.MakeText(this, ok ? "Pedido de qualidade enviado." : "O host recusou a alteração de qualidade.", ToastLength.Short)!.Show();
+            UpdatePlayerUi();
+        });
+    }
+
+        private void StopWatching()
+    {
+        StopPlayerRefresh();
         var session = _session;
         _session = null;
         if (session is not null) _ = session.DisposeAsync().AsTask();
@@ -488,13 +824,29 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         if (!Themes.Any(x => x.Id == id)) return;
         _themeId = id;
-        GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!.PutString("theme", id)!.Apply();
+        GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!
+            .PutString("colorTheme", id)!.PutString("themeMode", _darkTheme ? "dark" : "light")!.Apply();
         ApplyWindowTheme();
         ShowPage("themes");
-        Toast.MakeText(this, $"Tema {T.Name} aplicado.", ToastLength.Short)!.Show();
+        Toast.MakeText(this, $"Cor {T.Name} aplicada.", ToastLength.Short)!.Show();
+    }
+
+    private void SetDarkMode(bool dark)
+    {
+        _darkTheme = dark;
+        GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!
+            .PutString("colorTheme", _themeId)!.PutString("themeMode", dark ? "dark" : "light")!.Apply();
+        ApplyWindowTheme();
+        ShowPage("themes");
     }
 
     private void OpenUrl(string url)
+    {
+        try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url))); }
+        catch { Toast.MakeText(this, "Não foi possível abrir o link.", ToastLength.Short)!.Show(); }
+    }
+
+        private void OpenUrl(string url)
     {
         try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url))); }
         catch { Toast.MakeText(this, "Não foi possível abrir o link.", ToastLength.Short)!.Show(); }
@@ -571,6 +923,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     }
     protected override void OnDestroy()
     {
+        StopPlayerRefresh();
         _scanner?.Dispose();
         try { _multicast?.Release(); } catch { }
         if (_session is not null) _ = _session.DisposeAsync().AsTask();
