@@ -56,7 +56,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private TextView? _brandTitle, _brandSubtitle;
     private LinearLayout? _playerBar, _playerTimelineRow;
     private TextView? _playerMediaTitle, _playerMediaSubtitle, _playerPosition, _playerDuration;
-    private Button? _playPauseButton, _skipBackButton, _skipForwardButton, _qualityButton, _muteButton;
+    private Button? _playPauseButton, _skipBackButton, _skipForwardButton, _previousButton, _nextButton, _qualityButton, _muteButton;
     private SeekBar? _mediaSeekBar, _volumeSeekBar;
     private bool _syncingMediaSeek;
     private float _lastNonZeroVolume = 1f;
@@ -614,12 +614,18 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         controls.SetGravity(GravityFlags.CenterVertical);
         _skipBackButton = SmallButton("−10");
         _skipBackButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.SkipBy, delta: -10);
+        _previousButton = SmallButton("⏮");
+        _previousButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.Previous);
         _playPauseButton = SmallButton("▶", primary: true);
         _playPauseButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.PlayPause);
+        _nextButton = SmallButton("⏭");
+        _nextButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.Next);
         _skipForwardButton = SmallButton("+10");
         _skipForwardButton.Click += (_, _) => SendMediaCommand(MediaCommandMessage.SkipBy, delta: 10);
         controls.AddView(_skipBackButton);
-        controls.AddView(_playPauseButton, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(5), RightMargin = Dp(5) });
+        controls.AddView(_previousButton, new LinearLayout.LayoutParams(Dp(39), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3) });
+        controls.AddView(_playPauseButton, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3), RightMargin = Dp(3) });
+        controls.AddView(_nextButton, new LinearLayout.LayoutParams(Dp(39), ViewGroup.LayoutParams.WrapContent) { RightMargin = Dp(3) });
         controls.AddView(_skipForwardButton);
 
         var volumeIcon = Label("🔊", 16, global::Android.Graphics.Color.White, true);
@@ -692,6 +698,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         _playerTimelineRow!.Visibility = canSeek ? ViewStates.Visible : ViewStates.Gone;
         _skipBackButton!.Enabled = canControlMedia && media.CanSeek && session.HostConfirmsSeek;
         _skipForwardButton!.Enabled = _skipBackButton.Enabled;
+        _previousButton!.Enabled = canControlMedia && media.CanPrevious;
+        _nextButton!.Enabled = canControlMedia && media.CanNext;
         _playPauseButton!.Enabled = canControlMedia && media.CanPlayPause;
         _playPauseButton.Text = media.Playing ? "Ⅱ" : "▶";
         _qualityButton!.Enabled = session.RemoteAvailable && state.CanChangeQuality;
