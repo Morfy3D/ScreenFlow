@@ -56,7 +56,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private TextView? _brandTitle, _brandSubtitle;
     private LinearLayout? _playerBar, _playerTimelineRow;
     private TextView? _playerMediaTitle, _playerMediaSubtitle, _playerPosition, _playerDuration;
-    private Button? _playPauseButton, _skipBackButton, _skipForwardButton, _qualityButton;
+    private Button? _playPauseButton, _skipBackButton, _skipForwardButton, _qualityButton, _muteButton;
     private SeekBar? _mediaSeekBar, _volumeSeekBar;
     private bool _syncingMediaSeek;
     private float _lastNonZeroVolume = 1f;
@@ -622,7 +622,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         controls.AddView(_playPauseButton, new LinearLayout.LayoutParams(Dp(48), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(5), RightMargin = Dp(5) });
         controls.AddView(_skipForwardButton);
 
-        var volumeIcon = Label("◖", 18, global::Android.Graphics.Color.White, true);
+        var volumeIcon = Label("🔊", 16, global::Android.Graphics.Color.White, true);
         controls.AddView(volumeIcon, new LinearLayout.LayoutParams(Dp(25), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(9) });
         _volumeSeekBar = new SeekBar(this) { Max = 100, Progress = 100 };
         _volumeSeekBar.ProgressChanged += (_, e) =>
@@ -634,8 +634,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!.PutInt("viewerVolume", e.Progress)!.Apply();
         };
         controls.AddView(_volumeSeekBar, new LinearLayout.LayoutParams(0, Dp(34), 1));
-        var mute = SmallButton("M");
-        mute.Click += (_, _) =>
+        _muteButton = SmallButton("🔊");
+        _muteButton.Click += (_, _) =>
         {
             if (_session is null) return;
             var next = _session.Volume > 0 ? 0f : _lastNonZeroVolume;
@@ -644,7 +644,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             if (_volumeSeekBar is not null) _volumeSeekBar.Progress = (int)Math.Round(next * 100);
             GetSharedPreferences(Prefs, global::Android.Content.FileCreationMode.Private)!.Edit()!.PutInt("viewerVolume", (int)Math.Round(next * 100))!.Apply();
         };
-        controls.AddView(mute, new LinearLayout.LayoutParams(Dp(40), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3) });
+        controls.AddView(_muteButton, new LinearLayout.LayoutParams(Dp(40), ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(3) });
         var hide = SmallButton("⤢");
         hide.Click += (_, _) =>
         {
@@ -699,6 +699,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         _qualityButton.Text = quality;
         if (_volumeSeekBar is not null && !_volumeSeekBar.Pressed)
             _volumeSeekBar.Progress = (int)Math.Round(session.Volume * 100);
+        if (_muteButton is not null) _muteButton.Text = session.Volume <= 0.001f ? "🔇" : "🔊";
         if (canSeek && _mediaSeekBar is not null && !_mediaSeekBar.Pressed)
         {
             var start = media.SeekStartSeconds;
@@ -764,7 +765,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var builder = new AlertDialog.Builder(this);
         builder.SetTitle("Qualidade da transmissão");
         builder.SetMessage("A mudança de qualidade vale para todos que estão assistindo a esta transmissão.");
-        builder.SetItems(labels, (_, e) => _ = ApplyQualityAsync(options[e.Which], false));
+        builder.SetItems(labels, (dialog, e) => { _ = ApplyQualityAsync(options[e.Which], false); });
         builder.SetNeutralButton("Automática", (_, _) =>
         {
             var current = options.FirstOrDefault(q => q.Resolution == state.Resolution && q.Fps == state.Fps) ?? options[0];
