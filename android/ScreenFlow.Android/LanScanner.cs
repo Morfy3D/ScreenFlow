@@ -52,6 +52,8 @@ public sealed class LanScanner : IDisposable
 
     public void Rescan() => _ = Task.Run(ScanAsync);
 
+    public void ClearAndroidRoutes() => _androidRoutes.Clear();
+
     /// <summary>Recebe rotas específicas do ConnectivityManager: /32 é testado como host, /24 a /30 como sub-rede.</summary>
     public void AddAndroidRoute(string addressText, int prefixLength, string networkName)
     {
