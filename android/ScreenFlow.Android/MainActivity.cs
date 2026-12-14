@@ -19,6 +19,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
 {
     private const string Prefs = "screenflow";
     private const int DefaultPort = 47801;
+    private readonly AndroidUpdater _updater = new();
 
     private sealed record ThemeOption(string Id, string Name, string Bg, string Surface, string Card, string Text, string Muted, string Accent, string Accent2, string Success, string Warning);
     private static readonly IReadOnlyList<ColorTheme> Themes = ColorThemes.All;
@@ -71,6 +72,12 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private global::Android.Net.Wifi.WifiManager.MulticastLock? _multicast;
     private string? _streamId;
     private string _page = "home", _themeId = "menta";
+    private TextView? _installedVersionLabel, _updateStatusLabel, _updateProgressLabel;
+    private ProgressBar? _updateProgressBar;
+    private Button? _updateCheckButton, _updateInstallButton;
+    private AndroidUpdateInfo? _availableUpdate;
+    private string? _downloadedUpdatePath;
+    private bool _updateBusy;
     private global::Android.Graphics.Color C(string value) => global::Android.Graphics.Color.ParseColor(value);
     private global::Android.Graphics.Color Bg => ThemeColor("Background", T.Bg);
     private global::Android.Graphics.Color Surface => ThemeColor("Surface", T.Surface);
@@ -406,6 +413,32 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         themes.Click += (_, _) => ShowPage("themes");
         appearance.AddView(themes, Top(8));
 
+        Section(body, "Atualizações", "Baixe e instale a versão oficial diretamente pelo aplicativo.");
+        var updates = Card(body);
+        var installed = InstalledAppVersion();
+        _installedVersionLabel = Label($"Versão instalada: {installed.Name} (código {installed.Code})", 12, Muted);
+        updates.AddView(_installedVersionLabel);
+        _updateStatusLabel = Label("Consulte o GitHub para verificar se existe uma versão mais recente.", 12, Fg);
+        updates.AddView(_updateStatusLabel, Top(8));
+        _updateProgressBar = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal)
+        {
+            Indeterminate = false,
+            Max = 100,
+            Progress = 0,
+            Visibility = ViewStates.Gone
+        };
+        updates.AddView(_updateProgressBar, Top(7));
+        _updateProgressLabel = Label("", 10, Muted);
+        updates.AddView(_updateProgressLabel, Top(3));
+        _updateCheckButton = PrimaryButton("Verificar atualizações");
+        _updateCheckButton.Click += async (_, _) => await CheckForUpdatesAsync();
+        updates.AddView(_updateCheckButton, Top(10));
+        _updateInstallButton = SmallButton("Baixar e instalar", primary: true);
+        _updateInstallButton.Visibility = ViewStates.Gone;
+        _updateInstallButton.Click += async (_, _) => await DownloadAndInstallUpdateAsync();
+        updates.AddView(_updateInstallButton, Top(8));
+        updates.AddView(Label("A instalação é feita pelo instalador oficial do Android e exige sua confirmação. O aplicativo não desinstala a si mesmo; a atualização substitui a versão anterior e preserva os dados.", 11, Muted), Top(9));
+
         Section(body, "Sobre o ScreenFlow", "Aplicativo Android");
         var about = Card(body);
         about.AddView(Label("ScreenFlow Mobile", 14, Fg, true));
@@ -414,6 +447,143 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         repository.Click += (_, _) => OpenUrl("https://github.com/Morfy3D/ScreenFlow");
         about.AddView(repository, Top(8));
     }
+
+    private (long Code, string Name) InstalledAppVersion()
+    {
+        var info = PackageManager!.GetPackageInfo(PackageName!, PackageInfoFlags.MetaData)!;
+        return (info.VersionCode, info.VersionName ?? "desconhecida");
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        if (_updateBusy || _updateStatusLabel is null) return;
+        _updateBusy = true;
+        _availableUpdate = null;
+        _updateInstallButton!.Visibility = ViewStates.Gone;
+        _updateCheckButton!.Enabled = false;
+        _updateStatusLabel.Text = "Consultando a última release do GitHub…";
+        _updateProgressBar!.Visibility = ViewStates.Gone;
+        _updateProgressLabel!.Text = "";
+        try
+        {
+            var update = await _updater.CheckLatestAsync();
+            var installed = InstalledAppVersion();
+            if (update.VersionCode <= installed.Code)
+            {
+                _updateStatusLabel.Text = $"Você já está atualizado. Versão instalada: {installed.Name}.";
+                Toast.MakeText(this, "O ScreenFlow já está na versão mais recente.", ToastLength.Short)!.Show();
+                return;
+            }
+
+            _availableUpdate = update;
+            _updateStatusLabel.Text = $"Nova versão disponível: {update.VersionName} (código {update.VersionCode}).\nAPK: {update.ApkSize / 1024.0 / 1024.0:0.0} MB.";
+            _updateInstallButton.Text = "Baixar e instalar " + update.VersionName;
+            _updateInstallButton.Visibility = ViewStates.Visible;
+            Toast.MakeText(this, "Há uma atualização disponível.", ToastLength.Short)!.Show();
+        }
+        catch (Exception exception)
+        {
+            _updateStatusLabel.Text = "Não foi possível verificar atualizações: " + exception.Message;
+        }
+        finally
+        {
+            _updateBusy = false;
+            _updateCheckButton.Enabled = true;
+        }
+    }
+
+    private async Task DownloadAndInstallUpdateAsync()
+    {
+        if (_updateBusy || _availableUpdate is null || _updateStatusLabel is null) return;
+        _updateBusy = true;
+        _updateInstallButton!.Enabled = false;
+        _updateCheckButton!.Enabled = false;
+        try
+        {
+            var update = _availableUpdate;
+            var path = _downloadedUpdatePath;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                _updateStatusLabel.Text = "Baixando APK oficial do GitHub…";
+                _updateProgressBar!.Visibility = ViewStates.Visible;
+                _updateProgressBar.Indeterminate = false;
+                _updateProgressBar.Progress = 0;
+                var destination = Path.Combine(CacheDir!.AbsolutePath, "ScreenFlow-Android-update.apk");
+                var progress = new Progress<UpdateDownloadProgress>(value =>
+                {
+                    if (_updateProgressBar is null || _updateProgressLabel is null) return;
+                    var percent = value.TotalBytes > 0 ? (int)Math.Clamp(value.ReceivedBytes * 100 / value.TotalBytes, 0, 100) : 0;
+                    _updateProgressBar.Progress = percent;
+                    _updateProgressLabel.Text = $"{value.ReceivedBytes / 1024.0 / 1024.0:0.0} / {value.TotalBytes / 1024.0 / 1024.0:0.0} MB";
+                });
+                path = await _updater.DownloadApkAsync(update, destination, progress);
+                _downloadedUpdatePath = path;
+            }
+
+            _updateStatusLabel.Text = "Validando identidade e versão do APK…";
+            var archive = PackageManager!.GetPackageArchiveInfo(path, PackageInfoFlags.MetaData);
+            if (archive is null || !string.Equals(archive.PackageName, PackageName, StringComparison.Ordinal))
+                throw new InvalidDataException("O APK baixado não pertence ao aplicativo ScreenFlow.");
+            if (archive.VersionCode != update.VersionCode || !string.Equals(archive.VersionName, update.VersionName, StringComparison.Ordinal))
+                throw new InvalidDataException("A versão interna do APK não corresponde aos metadados publicados.");
+
+            var installed = InstalledAppVersion();
+            if (archive.VersionCode <= installed.Code)
+            {
+                _updateStatusLabel.Text = "O APK publicado não é mais recente que a versão instalada.";
+                return;
+            }
+
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.O && !PackageManager.CanRequestPackageInstalls())
+            {
+                _updateStatusLabel.Text = "Permita que o ScreenFlow instale atualizações. Depois volte aqui e toque em Instalar atualização.";
+                var settings = new Intent(global::Android.Provider.Settings.ActionManageUnknownAppSources,
+                    global::Android.Net.Uri.Parse("package:" + PackageName));
+                StartActivity(settings);
+                _updateInstallButton.Text = "Instalar atualização";
+                return;
+            }
+
+            BeginPackageInstall(path);
+            _updateStatusLabel.Text = "APK validado. Confirme a atualização na janela do Android.";
+            _updateProgressLabel!.Text = "O aplicativo será atualizado por cima da versão atual; seus dados serão mantidos.";
+        }
+        catch (Exception exception)
+        {
+            _updateStatusLabel.Text = "Falha ao preparar a atualização: " + exception.Message;
+            _updateProgressLabel!.Text = "Nenhum aplicativo foi removido.";
+        }
+        finally
+        {
+            _updateBusy = false;
+            _updateInstallButton.Enabled = true;
+            _updateCheckButton.Enabled = true;
+        }
+    }
+
+    private void BeginPackageInstall(string apkPath)
+    {
+        var installer = PackageManager!.PackageInstaller!;
+        var parameters = new PackageInstaller.SessionParams(PackageInstallMode.FullInstall);
+        parameters.SetAppPackageName(PackageName);
+        parameters.SetSize(new FileInfo(apkPath).Length);
+        var sessionId = installer.CreateSession(parameters);
+
+        using (var session = installer.OpenSession(sessionId))
+        using (var input = File.OpenRead(apkPath))
+        using (var output = session.OpenWrite("base.apk", 0, input.Length))
+        {
+            input.CopyTo(output);
+            session.Fsync(output);
+        }
+
+        var callback = new Intent(this, typeof(AndroidInstallStatusReceiver));
+        var flags = PendingIntentFlags.UpdateCurrent;
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.S) flags |= PendingIntentFlags.Mutable;
+        using var statusIntent = PendingIntent.GetBroadcast(this, sessionId, callback, flags);
+        installer.OpenSession(sessionId)!.Commit(statusIntent.IntentSender);
+    }
+
 
     private void Shortcut(LinearLayout parent, string title, string description, string glyph, Action action)
     {
@@ -903,6 +1073,17 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         else if (_page != "home") ShowPage("home");
         else base.OnBackPressed();
     }
+    protected override void OnResume()
+    {
+        base.OnResume();
+        if (_page == "settings" && _downloadedUpdatePath is not null && File.Exists(_downloadedUpdatePath)
+            && Build.VERSION.SdkInt >= BuildVersionCodes.O && PackageManager!.CanRequestPackageInstalls())
+        {
+            if (_updateStatusLabel is not null) _updateStatusLabel.Text = "Permissão concedida. O APK já está baixado e pronto para instalar.";
+            if (_updateInstallButton is not null) _updateInstallButton.Text = "Instalar atualização";
+        }
+    }
+
     protected override void OnDestroy()
     {
         StopPlayerRefresh();
