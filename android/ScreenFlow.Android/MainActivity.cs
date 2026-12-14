@@ -192,7 +192,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             : (StatusBarVisibility)View.SystemUiFlagLightStatusBar;
         _shell?.SetBackgroundColor(Bg);
         _bottomNav?.SetBackgroundColor(Surface);
-        _brandLogo?.SetBackground(Rounded(Surface, 10));
+        if (_brandLogo is not null) _brandLogo.Background = Rounded(Surface, 10);
         RefreshBrandLogo();
         _brandTitle?.SetTextColor(Fg);
         _brandSubtitle?.SetTextColor(Muted);
@@ -219,9 +219,9 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
                 scaled.GetPixel(Math.Min(5, width - 1), height / 2),
                 scaled.GetPixel(Math.Max(0, width - 6), height / 2)
             };
-            var bgR = samples.Average(c => (double)c.R);
-            var bgG = samples.Average(c => (double)c.G);
-            var bgB = samples.Average(c => (double)c.B);
+            var bgR = samples.Average(c => (double)global::Android.Graphics.Color.Red(c));
+            var bgG = samples.Average(c => (double)global::Android.Graphics.Color.Green(c));
+            var bgB = samples.Average(c => (double)global::Android.Graphics.Color.Blue(c));
             var accent = Accent;
             var output = global::Android.Graphics.Bitmap.CreateBitmap(width, height, global::Android.Graphics.Bitmap.Config.Argb8888!);
 
@@ -229,16 +229,22 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             for (var x = 0; x < width; x++)
             {
                 var pixel = scaled.GetPixel(x, y);
-                if (pixel.A == 0) { output.SetPixel(x, y, global::Android.Graphics.Color.Transparent); continue; }
+                var pixelAlpha = global::Android.Graphics.Color.Alpha(pixel);
+                if (pixelAlpha == 0) { output.SetPixel(x, y, 0); continue; }
+                var red = global::Android.Graphics.Color.Red(pixel);
+                var green = global::Android.Graphics.Color.Green(pixel);
+                var blue = global::Android.Graphics.Color.Blue(pixel);
+                var distance = Math.Max(Math.Abs(red - bgR),
+                    Math.Max(Math.Abs(green - bgG), Math.Abs(blue - bgB)));
+                var alpha = (int)Math.Clamp((distance - 13) * 5.5, 0, pixelAlpha);
+                if (alpha < 8) { output.SetPixel(x, y, 0); continue; }
 
-                var distance = Math.Max(Math.Abs(pixel.R - bgR),
-                    Math.Max(Math.Abs(pixel.G - bgG), Math.Abs(pixel.B - bgB)));
-                var alpha = (int)Math.Clamp((distance - 13) * 5.5, 0, pixel.A);
-                if (alpha < 8) { output.SetPixel(x, y, global::Android.Graphics.Color.Transparent); continue; }
-
-                var luminance = (pixel.R * 299 + pixel.G * 587 + pixel.B * 114) / 1000;
-                var foreground = luminance >= 205 ? global::Android.Graphics.Color.White : accent;
-                output.SetPixel(x, y, global::Android.Graphics.Color.Argb(alpha, foreground.R, foreground.G, foreground.B));
+                var luminance = (red * 299 + green * 587 + blue * 114) / 1000;
+                var foreground = luminance >= 205 ? global::Android.Graphics.Color.White.ToArgb() : accent.ToArgb();
+                output.SetPixel(x, y, global::Android.Graphics.Color.Argb(alpha,
+                    global::Android.Graphics.Color.Red(foreground),
+                    global::Android.Graphics.Color.Green(foreground),
+                    global::Android.Graphics.Color.Blue(foreground)));
             }
 
             var previous = _themedLogoBitmap;
@@ -1123,9 +1129,8 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             var group = new RadioGroup(this) { Orientation = Orientation.Vertical };
             foreach (var quality in state.CameraQualities)
             {
-                var radio = new RadioButton(this) { Text = $"{quality.Resolution} · {quality.Fps} FPS", Tag = quality };
+                var radio = new RadioButton(this) { Text = $"{quality.Resolution} · {quality.Fps} FPS" };
                 radio.SetTextColor(Fg);
-                radio.SetButtonTintList(global::Android.Content.Res.ColorStateList.ValueOf(Accent));
                 if (quality.Resolution == state.Resolution && quality.Fps == state.Fps) radio.Checked = true;
                 radio.CheckedChange += (_, e) => { if (e.IsChecked) selectedCamera = quality; };
                 group.AddView(radio);
@@ -1142,7 +1147,6 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             {
                 var radio = new RadioButton(this) { Text = resolution, Tag = resolution, TextSize = 12 };
                 radio.SetTextColor(Fg);
-                radio.SetButtonTintList(global::Android.Content.Res.ColorStateList.ValueOf(Accent));
                 resolutions.AddView(radio);
                 if (string.Equals(resolution, state.Resolution, StringComparison.OrdinalIgnoreCase)) radio.Checked = true;
                 radio.CheckedChange += (_, e) => { if (e.IsChecked) selectedResolution = resolution; };
@@ -1156,7 +1160,6 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             {
                 var radio = new RadioButton(this) { Text = fps.ToString(), Tag = fps, TextSize = 12 };
                 radio.SetTextColor(Fg);
-                radio.SetButtonTintList(global::Android.Content.Res.ColorStateList.ValueOf(Accent));
                 rates.AddView(radio);
                 if (fps == state.Fps) radio.Checked = true;
                 radio.CheckedChange += (_, e) => { if (e.IsChecked) selectedFps = fps; };
