@@ -219,9 +219,9 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
                 scaled.GetPixel(Math.Min(5, width - 1), height / 2),
                 scaled.GetPixel(Math.Max(0, width - 6), height / 2)
             };
-            var bgR = samples.Average(c => (double)global::Android.Graphics.Color.Red(c));
-            var bgG = samples.Average(c => (double)global::Android.Graphics.Color.Green(c));
-            var bgB = samples.Average(c => (double)global::Android.Graphics.Color.Blue(c));
+            var bgR = samples.Average(c => (double)new global::Android.Graphics.Color(c).R);
+            var bgG = samples.Average(c => (double)new global::Android.Graphics.Color(c).G);
+            var bgB = samples.Average(c => (double)new global::Android.Graphics.Color(c).B);
             var accent = Accent;
             var output = global::Android.Graphics.Bitmap.CreateBitmap(width, height, global::Android.Graphics.Bitmap.Config.Argb8888!);
 
@@ -229,22 +229,20 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
             for (var x = 0; x < width; x++)
             {
                 var pixel = scaled.GetPixel(x, y);
-                var pixelAlpha = global::Android.Graphics.Color.Alpha(pixel);
-                if (pixelAlpha == 0) { output.SetPixel(x, y, 0); continue; }
-                var red = global::Android.Graphics.Color.Red(pixel);
-                var green = global::Android.Graphics.Color.Green(pixel);
-                var blue = global::Android.Graphics.Color.Blue(pixel);
+                var pixelColor = new global::Android.Graphics.Color(pixel);
+                var pixelAlpha = pixelColor.A;
+                if (pixelAlpha == 0) { output.SetPixel(x, y, global::Android.Graphics.Color.Transparent); continue; }
+                var red = pixelColor.R;
+                var green = pixelColor.G;
+                var blue = pixelColor.B;
                 var distance = Math.Max(Math.Abs(red - bgR),
                     Math.Max(Math.Abs(green - bgG), Math.Abs(blue - bgB)));
                 var alpha = (int)Math.Clamp((distance - 13) * 5.5, 0, pixelAlpha);
-                if (alpha < 8) { output.SetPixel(x, y, 0); continue; }
+                if (alpha < 8) { output.SetPixel(x, y, global::Android.Graphics.Color.Transparent); continue; }
 
                 var luminance = (red * 299 + green * 587 + blue * 114) / 1000;
-                var foreground = luminance >= 205 ? global::Android.Graphics.Color.White.ToArgb() : accent.ToArgb();
-                output.SetPixel(x, y, global::Android.Graphics.Color.Argb(alpha,
-                    global::Android.Graphics.Color.Red(foreground),
-                    global::Android.Graphics.Color.Green(foreground),
-                    global::Android.Graphics.Color.Blue(foreground)));
+                var foreground = luminance >= 205 ? global::Android.Graphics.Color.White : accent;
+                output.SetPixel(x, y, new global::Android.Graphics.Color(alpha, foreground.R, foreground.G, foreground.B));
             }
 
             var previous = _themedLogoBitmap;
