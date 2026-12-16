@@ -1,0 +1,59 @@
+# Migração do ScreenFlow para Rust
+
+Pedido do dono do projeto (16/12/2026): passar o app inteiro para Rust, com o mesmo visual e as mesmas funções. A versão em Rust chega aos PCs como uma atualização normal: o instalador novo remove o app em C# e instala o app em Rust completo. Depois disso, o código que não é Rust sai do repositório.
+
+## Tamanho do trabalho
+
+Medido em 16/12/2026:
+
+| Parte | Linhas de C# |
+|---|---|
+| App (telas WPF, serviços da interface) | 41 382 + 7 376 de XAML |
+| Core (protocolo, salas, rede privada, mídia) | 36 287 |
+| Infrastructure (captura, codificação, sessões) | 15 572 |
+| Platform, NetworkService, Rendezvous, Server, NetBench | ~2 200 |
+| App Android | ~800 |
+
+São cerca de 96 mil linhas, um trabalho de muitas sessões. A conversão vai por partes, e cada parte só vale quando seus testes passam.
+
+## Regras da migração
+
+1. **Compatível com a versão em C#.** Durante a troca, quem já atualizou precisa falar com quem não atualizou. Cada formato de rede portado tem um teste que compara byte a byte com a saída do próprio `ScreenFlow.Core` (`rust/crates/*/tests/data`).
+2. **O app em C# continua sendo o publicado até o Rust ter tudo.** Ele não é apagado antes, porque os PCs instalados se atualizam por ele e não há outra versão que funcione.
+3. **A troca é uma atualização.** Quando o app em Rust tiver todas as funções, sai uma versão nova pelo mesmo GitHub Releases. O atualizador do app em C# baixa o instalador novo, que desinstala o app em C# e instala o app em Rust, mantendo as configurações e a identidade do usuário. Só depois disso o código em C# é removido do repositório.
+4. Nada é dado como pronto sem teste. O que só roda no Windows (captura, Wintun, codificação por GPU) é testado no CI do Windows e marcado como não testado em PC real até alguém testar.
+
+## Fases
+
+| Fase | O que entra | Estado |
+|---|---|---|
+| 1 | Formatos de rede: cabeçalho de mídia, FEC, áudio redundante, anúncio na rede | **Feito** (`screenflow-protocol`, compatível byte a byte com a 1.8.5) |
+| 2 | Restante do protocolo: mensagens de controle, remontagem de frames, NACK, ritmo de envio, controle remoto | A fazer |
+| 3 | Criptografia e sessão (handshake, AES-GCM, identidade e chaves guardadas) | A fazer |
+| 4 | Salas, chat, servidores, presença, amigos, arquivos | A fazer |
+| 5 | Mídia no Windows: captura de tela/áudio, codificação e decodificação (FFmpeg/GPU), câmera | A fazer |
+| 6 | Interface com o mesmo visual (temas, páginas, janelas, overlay) | A fazer |
+| 7 | Rede privada (Wintun, serviço do Windows) e a malha P2P (PR #62, pausada) | A fazer |
+| 8 | Instalador e atualização que troca o app em C# pelo app em Rust | A fazer |
+| 9 | Correções pedidas em 16/12/2026 (lista abaixo), já no app em Rust | A fazer |
+| 10 | Remover o código em C# do repositório | Depois da fase 8 publicada |
+
+## Correções pedidas para depois da migração
+
+- O ScreenFlow não minimiza ao clicar em outro app na barra de tarefas (no PC de um amigo).
+- A transmissão termina quando a pessoa sai da call.
+- Ícones maiores no canto inferior esquerdo (nick, foto, ajustes).
+- A foto aparece mesmo com a pessoa offline.
+- Clicar em foto ou vídeo abre ampliado, igual ao Discord.
+- GIFs ficam animados (hoje viram imagem parada).
+- Prévia da transmissão na call, em vez do fundo liso.
+- O app trava ao ir da tela de um servidor para as mensagens privadas.
+- Tirar o controle de volume de quem transmite: o áudio chega em volume fixo e só o volume de quem assiste muda.
+- O overlay da transmissão fica mais transparente e ganha um botão de minimizar sem fechar a transmissão.
+
+## Como rodar a parte em Rust
+
+```bash
+cd rust
+cargo test
+```
