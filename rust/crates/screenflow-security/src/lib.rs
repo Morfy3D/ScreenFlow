@@ -4,6 +4,7 @@
 
 pub mod b64;
 pub mod cipher;
+pub mod ec_key;
 pub mod encrypted_log;
 pub mod host_auth;
 pub mod input_sealer;

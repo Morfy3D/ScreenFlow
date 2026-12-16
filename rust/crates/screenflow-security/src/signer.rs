@@ -31,24 +31,12 @@ impl SpaceSigner {
 
     /// Abre a chave guardada (ECPrivateKey/SEC1 em DER, o `ExportECPrivateKey` do .NET). `None` se não for P-256 válida.
     pub fn import(private_key: &[u8]) -> Option<Self> {
-        if private_key.is_empty() {
-            return None;
-        }
-        SecretKey::from_sec1_der(private_key).ok().map(Self::from_secret)
+        crate::ec_key::import_sec1(private_key).map(Self::from_secret)
     }
 
-    /// A chave privada para guardar (cifrada) nas configurações, no mesmo DER que o `ExportECPrivateKey` do .NET grava:
-    /// `SEQUENCE { 1, OCTET STRING d, [0] prime256v1, [1] BIT STRING ponto }`. (Sem a curva o .NET não abre a chave.)
+    /// A chave privada para guardar (cifrada) nas configurações, no mesmo DER do `ExportECPrivateKey` do .NET.
     pub fn export(&self) -> Zeroizing<Vec<u8>> {
-        const PREFIX: [u8; 7] = [0x30, 0x77, 0x02, 0x01, 0x01, 0x04, 0x20];
-        const MIDDLE: [u8; 16] = [0xa0, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0xa1, 0x44, 0x03, 0x42];
-        let mut der = Zeroizing::new(Vec::with_capacity(0x79));
-        der.extend_from_slice(&PREFIX);
-        der.extend_from_slice(&self.key.to_bytes());
-        der.extend_from_slice(&MIDDLE);
-        der.push(0x00);
-        der.extend_from_slice(&self.public_key);
-        der
+        crate::ec_key::export_sec1(&self.key.to_bytes(), &self.public_key)
     }
 
     /// A chave pública (65 bytes, formato não comprimido).
