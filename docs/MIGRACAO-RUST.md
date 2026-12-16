@@ -29,7 +29,7 @@ São cerca de 96 mil linhas, um trabalho de muitas sessões. A conversão vai po
 |---|---|---|
 | 1 | Formatos de rede: cabeçalho de mídia, FEC, áudio redundante, anúncio na rede | **Feito** (`screenflow-protocol`, compatível byte a byte com a 1.8.5) |
 | 2 | Restante do protocolo: mensagens de controle, remontagem de frames, NACK, ritmo de envio, controle remoto | **Feito** (o `MediaSender`, que criptografa cada pacote, entra na fase 3 junto com o AES-GCM) |
-| 3 | Criptografia e sessão (handshake, AES-GCM, identidade e chaves guardadas), `MediaSender` e sockets de mídia | A fazer |
+| 3 | Criptografia e sessão (handshake, AES-GCM, identidade e chaves guardadas), `MediaSender` e sockets de mídia | **Feito** (`screenflow-security` e `screenflow-net`; conferido com a 1.8.5 nos dois sentidos. O IPv6 dual não foi testado: o contêiner de testes não tem IPv6. As sessões completas de quem transmite e de quem assiste, que juntam handshake, mídia e interface, entram na fase 5) |
 | 4 | Salas, chat, servidores, presença, amigos, arquivos | A fazer |
 | 5 | Mídia no Windows: captura de tela/áudio, codificação e decodificação (FFmpeg/GPU), câmera | A fazer |
 | 6 | Interface com o mesmo visual (temas, páginas, janelas, overlay) | A fazer |
