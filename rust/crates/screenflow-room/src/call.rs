@@ -332,3 +332,17 @@ impl CallReplayGuard {
         self.tracks.retain(|_, t| now_ms - t.seen <= Self::KEEP_MS);
     }
 }
+
+/// Ping até aqui (ms) é sinal bom; até [`SIGNAL_FAIR`] é médio; acima é ruim.
+pub const SIGNAL_GOOD: f64 = 80.0;
+pub const SIGNAL_FAIR: f64 = 160.0;
+
+/// As barrinhas de sinal da chamada: quantas, a cor (nome do pincel do tema) e o texto. Porta de `SignalLevel`.
+pub fn signal_level(ping: Option<f64>) -> (u8, &'static str, &'static str) {
+    match ping {
+        None => (0, "TextSubtle", "sem medida"),
+        Some(p) if p <= SIGNAL_GOOD => (3, "Success", "bom"),
+        Some(p) if p <= SIGNAL_FAIR => (2, "Amber", "médio"),
+        Some(_) => (1, "Danger", "ruim"),
+    }
+}
