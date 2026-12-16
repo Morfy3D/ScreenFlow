@@ -470,11 +470,17 @@ dependencies = [
 name = "screenflow-room"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
+ "hkdf",
+ "p256",
+ "rand_core",
  "screenflow-protocol",
  "screenflow-security",
+ "sha2",
  "unicode-general-category",
  "unicode-normalization",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

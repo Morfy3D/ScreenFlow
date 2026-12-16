@@ -6,5 +6,6 @@ pub mod blob;
 pub mod channels;
 pub mod files;
 pub mod packet;
+pub mod private_room;
 pub mod status;
 pub mod text;
