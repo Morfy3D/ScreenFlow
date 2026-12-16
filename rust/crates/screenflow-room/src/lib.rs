@@ -13,6 +13,7 @@ pub mod files;
 pub mod friends;
 pub mod governance;
 pub mod json;
+pub mod links;
 pub mod mentions;
 pub mod packet;
 pub mod private_room;

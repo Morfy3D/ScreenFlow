@@ -97,3 +97,8 @@ pub fn parse_sticker(desc: &str) -> Option<ChatSticker> {
         key: key_of(p[7]),
     })
 }
+
+/// Uma lista separada por vírgulas (vazia: nenhum item).
+pub fn list(text: &str) -> Vec<&str> {
+    if text.is_empty() { Vec::new() } else { text.split(',').collect() }
+}
