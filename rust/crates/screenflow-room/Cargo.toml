@@ -11,6 +11,7 @@ hkdf = "0.12"
 p256 = { version = "0.13", features = ["ecdh"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.10"
+subtle = "2"
 zeroize = "1"
 screenflow-protocol = { path = "../screenflow-protocol" }
 screenflow-security = { path = "../screenflow-security" }

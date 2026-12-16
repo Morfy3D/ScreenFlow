@@ -3,7 +3,9 @@
 
 pub mod attachments;
 pub mod blob;
+pub mod call;
 pub mod channels;
+pub mod direct;
 pub mod files;
 pub mod packet;
 pub mod private_room;

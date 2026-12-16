@@ -477,6 +477,7 @@ dependencies = [
  "screenflow-protocol",
  "screenflow-security",
  "sha2",
+ "subtle",
  "unicode-general-category",
  "unicode-normalization",
  "uuid",
