@@ -15,3 +15,12 @@ pub mod stream_access;
 
 /// Versão do protocolo que entra na transcrição do handshake (`AppInfo.ProtocolVersion` do C#).
 pub const PROTOCOL_VERSION: i32 = 1;
+
+/// Resumos usados pelos outros pacotes (para eles não dependerem direto do `sha2`).
+pub mod hash {
+    use sha2::{Digest, Sha256};
+
+    pub fn sha256(data: &[u8]) -> [u8; 32] {
+        Sha256::digest(data).into()
+    }
+}

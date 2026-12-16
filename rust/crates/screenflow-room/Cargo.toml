@@ -1,0 +1,13 @@
+[package]
+name = "screenflow-room"
+description = "Sala, chat, servidores e amigos do ScreenFlow (compatível com a versão em C#)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+screenflow-protocol = { path = "../screenflow-protocol" }
+screenflow-security = { path = "../screenflow-security" }
+unicode-general-category = "1"
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4"] }
