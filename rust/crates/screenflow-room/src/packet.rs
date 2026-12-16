@@ -377,7 +377,7 @@ const SIGNING_KEY_FIELD: u8 = 7;
 const STATUS_FIELD: u8 = 8;
 const ACTIVITY_FIELD: u8 = 9;
 const CUSTOM_STATUS_FIELD: u8 = 10;
-const MAX_CHANNEL_BYTES: usize = channels::MAX_NAME_LENGTH * 4;
+pub(crate) const MAX_CHANNEL_BYTES: usize = channels::MAX_NAME_LENGTH * 4;
 const REKEY_BODY_BYTES: usize = 16 + 4 + PUBLIC_KEY_BYTES + WRAPPED_KEY_BYTES;
 
 fn be_u16(data: &[u8], at: usize) -> u16 {
@@ -504,13 +504,13 @@ pub fn read_roster(body: &[u8]) -> Option<(bool, Vec<Uuid>)> {
 
 // ───────────────────────── Presença ─────────────────────────
 
-fn write_short_string(out: &mut Vec<u8>, value: &str, max_bytes: usize) {
+pub(crate) fn write_short_string(out: &mut Vec<u8>, value: &str, max_bytes: usize) {
     let bytes = text::trim_to_bytes(value, max_bytes.min(255)).as_bytes();
     out.push(bytes.len() as u8);
     out.extend_from_slice(bytes);
 }
 
-fn read_short_string(data: &[u8], offset: &mut usize) -> Option<String> {
+pub(crate) fn read_short_string(data: &[u8], offset: &mut usize) -> Option<String> {
     let length = *data.get(*offset)? as usize;
     if *offset + 1 + length > data.len() {
         return None;

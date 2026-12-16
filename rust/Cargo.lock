@@ -472,10 +472,12 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "hkdf",
+ "hmac",
  "p256",
  "rand_core",
  "screenflow-protocol",
  "screenflow-security",
+ "serde_json",
  "sha2",
  "subtle",
  "unicode-general-category",
