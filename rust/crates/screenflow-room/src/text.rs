@@ -217,3 +217,63 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 pub fn is_hex(text: Option<&str>, bytes: usize) -> bool {
     text.is_some_and(|t| t.len() == bytes * 2 && t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
+
+/// Os primeiros `max` caracteres UTF-16 como o `texto[..max]` do .NET. Se o corte parte um emoji, a metade que sobra vira
+/// U+FFFD (é o que o .NET grava em UTF-8 no lugar dela).
+pub fn cut_utf16(text: &str, max: usize) -> String {
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        let next = units + c.len_utf16();
+        if next > max {
+            let mut out = text[..i].to_string();
+            if units < max {
+                out.push('\u{FFFD}');
+            }
+            return out;
+        }
+        units = next;
+    }
+    text.to_string()
+}
+
+/// `TrimEnd()` do .NET.
+pub fn trim_end(text: &str) -> &str {
+    text.trim_end_matches(is_white_space)
+}
+
+/// `ReplaceLineEndings(replacement)` do .NET: CR LF, CR, LF, FF, NEL, LS e PS.
+pub fn replace_line_endings(text: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str(replacement);
+            }
+            '\n' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}' => out.push_str(replacement),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `Encoding.ASCII.GetBytes`: o que não é ASCII vira "?" (um por unidade UTF-16).
+pub fn ascii_bytes(value: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(value.len());
+    for c in value.chars() {
+        if c.is_ascii() {
+            out.push(c as u8);
+        } else {
+            out.extend(std::iter::repeat_n(b'?', c.len_utf16()));
+        }
+    }
+    out
+}
+
+/// Um Guid escrito como o formato "N" do .NET aceita (32 letras hexadecimais, maiúsculas ou minúsculas).
+pub fn parse_guid_n(text: &str) -> Option<uuid::Uuid> {
+    (text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit())).then(|| uuid::Uuid::parse_str(text).ok()).flatten()
+}

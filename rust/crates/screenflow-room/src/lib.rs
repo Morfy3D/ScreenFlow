@@ -9,6 +9,7 @@ pub mod channels;
 pub mod control;
 pub mod direct;
 pub mod files;
+pub mod governance;
 pub mod json;
 pub mod packet;
 pub mod private_room;

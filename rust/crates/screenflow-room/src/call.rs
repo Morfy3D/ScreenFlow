@@ -62,18 +62,7 @@ const HAS_INVITE: u8 = 4;
 const HAS_TITLE: u8 = 8;
 const MAX_UNIX_MS: i64 = 253_402_300_799_999;
 
-/// `Encoding.ASCII.GetBytes`: o que não é ASCII vira "?" (um por unidade UTF-16).
-pub(crate) fn ascii_bytes(value: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(value.len());
-    for c in value.chars() {
-        if c.is_ascii() {
-            out.push(c as u8);
-        } else {
-            out.extend(std::iter::repeat_n(b'?', c.len_utf16()));
-        }
-    }
-    out
-}
+pub(crate) use crate::text::ascii_bytes;
 
 impl CallSignal {
     pub fn new(action: CallAction, call_id: Uuid, sequence: u32, issued_ms: i64) -> Self {
