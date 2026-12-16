@@ -3,5 +3,10 @@
 
 pub mod control;
 pub mod discovery;
+pub mod endpoints;
 pub mod media;
+pub mod pacing;
 pub mod reassembler;
+pub mod remote;
+pub mod retransmit;
+pub mod seek;
