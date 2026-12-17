@@ -179,3 +179,30 @@ impl TimeStretcher {
         if frame >= 0 && (frame as usize) < clip_frames { clip[frame as usize * self.channels + channel] } else { 0.0 }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A posição do original fica guardada depois da primeira chamada, mesmo quando ela começou no 0: quem chama mexer
+    /// no `position` depois não muda de onde o trecho continua (como o `_nominal` do C#, que só é lido quando é -1).
+    #[test]
+    fn keeps_the_start_after_the_first_call_at_zero() {
+        let clip: Vec<f32> = (0..48_000).map(|i| ((i as f32) * 0.01).sin()).collect();
+        let mut fresh = TimeStretcher::new(48_000, 1);
+        let mut position = 0;
+        let mut expected = vec![0f32; 4800];
+        fresh.process(&clip, &mut position, &mut [], 1.5);
+        fresh.process(&clip, &mut position, &mut expected, 1.5);
+        let expected_position = position;
+
+        let mut moved = TimeStretcher::new(48_000, 1);
+        let mut position = 0;
+        moved.process(&clip, &mut position, &mut [], 1.5);
+        position = 5_000;
+        let mut output = vec![0f32; 4800];
+        moved.process(&clip, &mut position, &mut output, 1.5);
+        assert_eq!(position, expected_position);
+        assert_eq!(output, expected);
+    }
+}

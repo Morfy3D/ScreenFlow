@@ -231,11 +231,11 @@ fn media3_matches_csharp() {
         }
     }
     let expected = [
-        ("png", 300),
-        ("jpeg", 500),
-        ("sw", 700),
+        ("png", 340),
+        ("jpeg", 545),
+        ("sw", 710),
         ("swbig", 2),
-        ("sr", 1991),
+        ("sr", 2221),
         ("fat", 400),
         ("desc", 7),
         ("rs", 500),
