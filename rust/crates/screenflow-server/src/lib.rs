@@ -6,6 +6,9 @@ pub mod options;
 pub mod channel_store;
 pub mod track_cache;
 pub mod room_relay;
+pub mod stream_relay;
+pub mod server;
+mod conn;
 
 use std::sync::{Arc, Mutex};
 
