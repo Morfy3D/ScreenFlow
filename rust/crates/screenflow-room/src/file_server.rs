@@ -53,6 +53,10 @@ struct Shared {
     next_id: AtomicU64,
     progress: Mutex<Option<Progress>>,
     random: Random,
+    /// Quanto quem pede tem para mandar o pedido inteiro.
+    request_timeout: Duration,
+    /// Quanto quem baixa tem para aceitar cada bloco.
+    stall_timeout: Duration,
 }
 
 /// O servidor de arquivos do chat. Desliga ao sair de escopo.
@@ -78,6 +82,8 @@ impl FileTransferServer {
                 next_id: AtomicU64::new(0),
                 progress: Mutex::new(None),
                 random: Arc::new(Mutex::new(Box::new(os_random))),
+                request_timeout: REQUEST_TIMEOUT,
+                stall_timeout: STALL_TIMEOUT,
             }),
             listening: None,
         }
@@ -86,6 +92,14 @@ impl FileTransferServer {
     /// Troca o sorteio de quem tem o arquivo (nos testes).
     pub fn with_random(self, random: impl FnMut(usize) -> Vec<u8> + Send + 'static) -> Self {
         *self.shared.random.lock().unwrap() = Box::new(random);
+        self
+    }
+
+    /// Troca os prazos do pedido e de cada bloco (nos testes). Só antes de [`Self::start`].
+    pub fn with_timeouts(mut self, request: Duration, stall: Duration) -> Self {
+        let shared = Arc::get_mut(&mut self.shared).expect("antes de começar");
+        shared.request_timeout = request;
+        shared.stall_timeout = stall;
         self
     }
 
@@ -128,8 +142,10 @@ impl FileTransferServer {
         self.shared.stop.store(true, Ordering::SeqCst);
         // O `accept` só volta com uma conexão: esta acorda ele para ver que é para parar.
         let wake = if address.ip().is_unspecified() { SocketAddr::new(Ipv4Addr::LOCALHOST.into(), address.port()) } else { address };
-        let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
-        let _ = handle.join();
+        // Se nem isso der, a thread fica para trás e termina na próxima conexão (desligar nunca trava o ScreenFlow).
+        if TcpStream::connect_timeout(&wake, Duration::from_secs(1)).is_ok() {
+            let _ = handle.join();
+        }
         for (_, connection) in self.shared.connections.lock().unwrap().drain() {
             let _ = connection.shutdown(Shutdown::Both);
         }
@@ -228,28 +244,29 @@ fn leave(shared: &Shared, remote: IpAddr) {
     }
 }
 
-fn refuse(stream: &mut TcpStream, status: FileTransferStatus) -> io::Result<()> {
-    let _ = stream.write_all(&protocol::response(status, 0, &[]));
+fn refuse(stream: &mut TcpStream, status: FileTransferStatus, deadline: Instant) -> io::Result<()> {
+    let _ = protocol::write_until(stream, &protocol::response(status, 0, &[]), deadline);
     Ok(())
 }
 
 fn serve(shared: &Shared, mut stream: TcpStream, remote: IpAddr) -> io::Result<()> {
+    // O pedido inteiro (e a resposta) dentro do prazo: quem fica parado, ou manda aos pouquinhos, perde a vaga.
+    let deadline = Instant::now() + shared.request_timeout;
     stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
-    stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
+    let _ = socket2::SockRef::from(&stream).set_send_buffer_size(1024 * 1024);
     let mut request = [0u8; REQUEST_BYTES];
-    stream.read_exact(&mut request)?;
-    let Some(request) = protocol::read_request(&request) else { return refuse(&mut stream, FileTransferStatus::BadRequest) };
+    protocol::read_until(&mut stream, &mut request, deadline)?;
+    let Some(request) = protocol::read_request(&request) else { return refuse(&mut stream, FileTransferStatus::BadRequest, deadline) };
     let share = text::hex(&request.share);
     // Sem a chave certa a resposta é a mesma de um arquivo que não existe: ninguém descobre o que este PC tem.
     let entry = shared.shares.find(&share);
     let key = entry.as_ref().and_then(|e| e.key_bytes());
-    let (Some(entry), Some(key)) = (entry, key) else { return refuse(&mut stream, FileTransferStatus::NotFound) };
+    let (Some(entry), Some(key)) = (entry, key) else { return refuse(&mut stream, FileTransferStatus::NotFound, deadline) };
     if !protocol::check_token(&key, &request.share, request.offset, &request.client_random, &request.token) {
-        return refuse(&mut stream, FileTransferStatus::NotFound);
+        return refuse(&mut stream, FileTransferStatus::NotFound, deadline);
     }
     if request.offset % CHUNK_BYTES as i64 != 0 || request.offset > entry.size {
-        return refuse(&mut stream, FileTransferStatus::BadRequest);
+        return refuse(&mut stream, FileTransferStatus::BadRequest, deadline);
     }
     let opened = (|| -> io::Result<File> {
         let info = std::fs::metadata(&entry.path)?;
@@ -258,9 +275,9 @@ fn serve(shared: &Shared, mut stream: TcpStream, remote: IpAddr) -> io::Result<(
         }
         File::open(&entry.path)
     })();
-    let Ok(mut file) = opened else { return refuse(&mut stream, FileTransferStatus::Changed) };
+    let Ok(mut file) = opened else { return refuse(&mut stream, FileTransferStatus::Changed, deadline) };
     let server_random = (shared.random.lock().unwrap())(RANDOM_BYTES);
-    stream.write_all(&protocol::response(FileTransferStatus::Ok, entry.size, &server_random))?;
+    protocol::write_until(&mut stream, &protocol::response(FileTransferStatus::Ok, entry.size, &server_random), deadline)?;
     let cipher = FrameCipher::new(&protocol::session_key(&key, &request.share, &request.client_random, &server_random));
     let progress = shared.progress.lock().unwrap().clone();
     let report = |sent: i64, finished: bool, failed: bool| {
@@ -273,12 +290,12 @@ fn serve(shared: &Shared, mut stream: TcpStream, remote: IpAddr) -> io::Result<(
     let mut last_report = Instant::now();
     let result = (|| -> io::Result<()> {
         file.seek(SeekFrom::Start(request.offset as u64))?;
-        stream.set_write_timeout(Some(STALL_TIMEOUT))?;
         for index in request.offset / CHUNK_BYTES as i64..protocol::chunk_count(entry.size) {
             let length = protocol::chunk_length(entry.size, index);
             file.read_exact(&mut plain[..length])?;
             let frame = cipher.seal(index, &plain[..length]);
-            stream.write_all(&frame)?;
+            // Quem baixa tem até 30 segundos para aceitar cada bloco (a rede pode estar lenta, não parada).
+            protocol::write_until(&mut stream, &frame, Instant::now() + shared.stall_timeout)?;
             sent += length as i64;
             if last_report.elapsed() >= PROGRESS_EVERY {
                 last_report = Instant::now();

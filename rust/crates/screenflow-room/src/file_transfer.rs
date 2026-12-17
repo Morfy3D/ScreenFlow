@@ -220,3 +220,46 @@ impl FrameCipher {
         Some(length)
     }
 }
+
+/// Lê `buffer` inteiro até `deadline` (o prazo vale para a leitura toda, não para cada pedaço que chega: quem manda um
+/// byte de cada vez não segura a conexão).
+pub(crate) fn read_until(stream: &mut std::net::TcpStream, buffer: &mut [u8], deadline: std::time::Instant) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read};
+    let mut done = 0;
+    while done < buffer.len() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut buffer[done..]) {
+            Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+            Ok(n) => done += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Err(ErrorKind::TimedOut.into()),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Manda `data` inteiro até `deadline` (o prazo vale para a escrita toda).
+pub(crate) fn write_until(stream: &mut std::net::TcpStream, data: &[u8], deadline: std::time::Instant) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    let mut done = 0;
+    while done < data.len() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        stream.set_write_timeout(Some(left))?;
+        match stream.write(&data[done..]) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(n) => done += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Err(ErrorKind::TimedOut.into()),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}

@@ -517,3 +517,98 @@ fn limites_de_conexoes_e_desligar() {
     }
     assert!(TcpStream::connect_timeout(&SocketAddr::new(LOCAL.into(), port), Duration::from_secs(1)).is_err());
 }
+
+#[test]
+fn prazo_vale_para_o_pedido_inteiro_e_para_cada_bloco() {
+    let dir = Scratch::new("prazos");
+    // Um arquivo grande o bastante para encher os buffers de quem não lê.
+    let data = content(18, 48 * 1024 * 1024);
+    let path = dir.path("grande.bin");
+    fs::write(&path, &data).unwrap();
+    let shares = Arc::new(FileShareRegistry::new(None, None));
+    let ticks = ticks_of(fs::metadata(&path).unwrap().modified().unwrap());
+    let entry = shares.add(path.to_str().unwrap(), &Sha256::digest(&data), data.len() as i64, ticks, None, None).unwrap();
+    let mut server = FileTransferServer::new(shares).with_timeouts(Duration::from_secs(1), Duration::from_secs(1));
+    server.start(0, Some(LOCAL.into())).unwrap();
+    let port = server.port();
+    let closed_by_server = |stream: &mut TcpStream| {
+        stream.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+        let mut sink = [0u8; 65536];
+        loop {
+            match stream.read(&mut sink) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(e) => return !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+            }
+        }
+    };
+    // Um byte a cada 300 ms: cada leitura chega antes do prazo, mas o pedido inteiro não; o servidor fecha em ~1 s.
+    let mut slow = TcpStream::connect((LOCAL, port)).unwrap();
+    let started = Instant::now();
+    let mut writer = slow.try_clone().unwrap();
+    let trickle = thread::spawn(move || {
+        for _ in 0..30 {
+            if writer.write_all(b"S").is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(300));
+        }
+    });
+    assert!(closed_by_server(&mut slow));
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    drop(slow);
+    trickle.join().unwrap();
+    // Pede direito e não lê nada: o servidor desiste quando um bloco não sai em 1 s.
+    let share: [u8; 16] = unhex(&entry.share).try_into().unwrap();
+    let key: [u8; 32] = b64::decode(&entry.key).unwrap().try_into().unwrap();
+    let mut idle = TcpStream::connect((LOCAL, port)).unwrap();
+    idle.write_all(&ft::request(&share, 0, &[4; 16], &key)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    thread::sleep(Duration::from_millis(500));
+    while server.active() > 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(server.active(), 0, "quem não lê perde a vaga");
+    drop(idle);
+    // E o download: o outro lado manda o bloco aos pouquinhos e a conexão cai no prazo de cada bloco.
+    let small = content(19, 1000);
+    let file = new_file(&small);
+    let f = file.clone();
+    let (port, count) = fake_server(move |_, mut stream, request| {
+        let server_random = [0x22u8; 16];
+        let _ = stream.write_all(&ft::response(FileTransferStatus::Ok, 1000, &server_random));
+        let cipher = FrameCipher::new(&ft::session_key(&key_of(&f), &request.share, &request.client_random, &server_random));
+        for byte in cipher.seal(0, &content(19, 1000)) {
+            if stream.write_all(&[byte]).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+    // O prazo é de cada bloco, não do download todo: blocos que chegam a cada 300 ms passam com prazo de 500 ms.
+    let paced = content(20, 5 * CHUNK_BYTES);
+    let paced_file = new_file(&paced);
+    let (f, d2) = (paced_file.clone(), paced.clone());
+    let (paced_port, _) = fake_server(move |_, mut stream, request| {
+        let server_random = [0x33u8; 16];
+        let _ = stream.write_all(&ft::response(FileTransferStatus::Ok, d2.len() as i64, &server_random));
+        let cipher = FrameCipher::new(&ft::session_key(&key_of(&f), &request.share, &request.client_random, &server_random));
+        for index in 0..5 {
+            thread::sleep(Duration::from_millis(300));
+            let start = index * CHUNK_BYTES;
+            if stream.write_all(&cipher.seal(index as i64, &d2[start..start + CHUNK_BYTES])).is_err() {
+                return;
+            }
+        }
+    });
+    let d = download(&dir, paced_file, "ritmo.bin").with_stall_timeout(Duration::from_millis(500));
+    d.start(to(paced_port));
+    assert_eq!(finish(&d), FileDownloadState::Completed, "{:?}", d.status().error);
+    let d = download(&dir, file, "lento.bin").with_stall_timeout(Duration::from_millis(500));
+    let started = Instant::now();
+    d.start(to(port));
+    assert_eq!(finish(&d), FileDownloadState::Paused);
+    assert_eq!(d.status().error.as_deref(), Some("A conexão com o PC de quem mandou caiu."));
+    assert_eq!(count.load(Ordering::SeqCst), 6);
+    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+}

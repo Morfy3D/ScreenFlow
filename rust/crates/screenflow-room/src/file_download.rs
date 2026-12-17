@@ -188,6 +188,7 @@ struct Inner {
     stream: Mutex<Option<TcpStream>>,
     handle: Mutex<Option<thread::JoinHandle<()>>>,
     retry_delay: Mutex<RetryDelay>,
+    stall_timeout: Mutex<Duration>,
     changed: Mutex<Option<Changed>>,
     random: Mutex<Random>,
     last_warning: Mutex<Option<String>>,
@@ -253,6 +254,7 @@ impl FileDownload {
                 sleeping: Mutex::new(()),
                 stream: Mutex::new(None),
                 handle: Mutex::new(None),
+                stall_timeout: Mutex::new(STALL_TIMEOUT),
                 retry_delay: Mutex::new(Arc::new(|attempt| Duration::from_secs(16.min(1u64 << attempt.min(16))))),
                 changed: Mutex::new(None),
                 random: Mutex::new(Box::new(os_random)),
@@ -276,6 +278,12 @@ impl FileDownload {
     /// Quanto esperar antes da tentativa `n` (2, 4, 8, 16 s; os testes encurtam).
     pub fn with_retry_delay(self, delay: impl Fn(u32) -> Duration + Send + Sync + 'static) -> Self {
         *self.inner.retry_delay.lock().unwrap() = Arc::new(delay);
+        self
+    }
+
+    /// Quanto esperar cada bloco antes de desistir da conexão (30 s; os testes encurtam).
+    pub fn with_stall_timeout(self, timeout: Duration) -> Self {
+        *self.inner.stall_timeout.lock().unwrap() = timeout;
         self
     }
 
@@ -665,16 +673,18 @@ impl Inner {
         }
         let size = self.file.size;
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(STALL_TIMEOUT))?;
-        stream.set_write_timeout(Some(STALL_TIMEOUT))?;
+        let _ = socket2::SockRef::from(&stream).set_recv_buffer_size(1024 * 1024);
+        let stall = *self.stall_timeout.lock().unwrap();
+        // O outro PC tem 30 segundos para responder e depois para mandar cada bloco inteiro.
+        let mut deadline = Instant::now() + stall;
         let share: [u8; SHARE_BYTES] = text::unhex(&self.file.share).and_then(|s| s.try_into().ok()).ok_or(Stop::Refused(FileTransferStatus::BadRequest))?;
         let key: Zeroizing<[u8; KEY_BYTES]> =
             Zeroizing::new(b64::decode(&self.file.key).and_then(|k| k.try_into().ok()).ok_or(Stop::Refused(FileTransferStatus::BadRequest))?);
         let client_random: [u8; RANDOM_BYTES] =
             (self.random.lock().unwrap())(RANDOM_BYTES).try_into().map_err(|_| Stop::Io(io::Error::other("sorteio")))?;
-        stream.write_all(&protocol::request(&share, *written, &client_random, &key))?;
+        protocol::write_until(&mut stream, &protocol::request(&share, *written, &client_random, &key), deadline)?;
         let mut header = [0u8; RESPONSE_BYTES];
-        stream.read_exact(&mut header)?;
+        protocol::read_until(&mut stream, &mut header, deadline)?;
         let response = protocol::read_response(&header).ok_or_else(|| io::Error::other("Resposta estranha do outro PC."))?;
         if response.status != FileTransferStatus::Ok {
             return Err(Stop::Refused(response.status));
@@ -689,13 +699,14 @@ impl Inner {
         let mut length_bytes = [0u8; FRAME_HEADER_BYTES];
         for index in *written / CHUNK_BYTES as i64..protocol::chunk_count(size) {
             let expected = protocol::chunk_length(size, index);
-            stream.read_exact(&mut length_bytes)?;
+            protocol::read_until(&mut stream, &mut length_bytes, deadline)?;
             // O tamanho do bloco já é sabido: qualquer outro número é o outro lado errado (e nunca vira memória gasta).
             if i32::from_be_bytes(length_bytes) as i64 != expected as i64 {
                 return Err(io::Error::other("Bloco de tamanho errado.").into());
             }
             let data = &mut buffer[..expected + TAG_BYTES];
-            stream.read_exact(data)?;
+            protocol::read_until(&mut stream, data, deadline)?;
+            deadline = Instant::now() + stall;
             if cipher.open_in_place(index, data).is_none() {
                 return Err(io::Error::other("Um bloco chegou mexido.").into());
             }
