@@ -296,8 +296,13 @@ fn media_rules_match_csharp() {
                 gate_lines += 1;
                 gate.sensitivity = d(v[0]);
                 let open = gate.process(&floats(v[1]));
-                let got = [b(open).to_string(), dh(gate.level_db()), gate.level_byte().to_string(), dh(gate.threshold_db())];
-                assert_eq!(got.as_slice(), &v[2..6], "{line}");
+                // O nível em dB passa por log10, que vem da libm do sistema: os casos foram gerados com a do Linux, e a do
+                // Windows (a mesma que o .NET usa lá) pode diferir em 1 ULP. O resto tem de bater exato.
+                let expected = u64::from_str_radix(v[3], 16).unwrap();
+                let ulps = gate.level_db().to_bits().abs_diff(expected);
+                assert!(ulps <= 1, "{line}: nível {} ({ulps} ULP)", dh(gate.level_db()));
+                let got = [b(open).to_string(), gate.level_byte().to_string(), dh(gate.threshold_db())];
+                assert_eq!(got.as_slice(), &[v[2], v[4], v[5]], "{line}");
                 counts.hit("gate");
             }
             "gatereset" => {
