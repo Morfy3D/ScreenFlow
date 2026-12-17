@@ -90,6 +90,14 @@ impl IndentedWriter {
         self.raw(key, &value);
     }
 
+    /// Um valor já em JSON dentro de uma lista (ou depois de [`Self::key`]): `null`, um número, um texto escapado.
+    pub fn value(&mut self, raw: &str) {
+        if !self.out.ends_with(": ") {
+            self.item();
+        }
+        self.out.push_str(raw);
+    }
+
     pub fn bool(&mut self, key: &str, value: bool) {
         self.raw(key, if value { "true" } else { "false" });
     }

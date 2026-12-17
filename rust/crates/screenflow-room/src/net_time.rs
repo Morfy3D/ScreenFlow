@@ -58,6 +58,12 @@ impl NetTime {
         Self { utc_ticks: UNIX_EPOCH_TICKS + (now.as_nanos() / 100) as i64, offset_minutes: 0 }
     }
 
+    /// A hora atual com o fuso deste PC (`DateTimeOffset.Now`).
+    pub fn now_local() -> Self {
+        let offset = chrono::Local::now().offset().local_minus_utc() / 60;
+        NetTime { offset_minutes: offset as i16, ..Self::now() }
+    }
+
     /// `ToUnixTimeMilliseconds` (arredonda para baixo, como o .NET).
     pub fn to_unix_ms(self) -> i64 {
         (self.utc_ticks - UNIX_EPOCH_TICKS).div_euclid(TICKS_PER_MS)
