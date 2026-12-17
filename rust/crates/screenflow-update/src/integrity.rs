@@ -72,16 +72,21 @@ pub fn parse_checksum(text_in: Option<&str>) -> Option<String> {
 
 /// O que falta para o release poder ser instalado pelo app. `None` se está tudo certo.
 pub fn problem(release: &ReleaseInfo) -> Option<&'static str> {
+    problem_with(release, is_trusted_url)
+}
+
+/// [`problem`] com outra regra de confiança (nos testes, um servidor local).
+pub fn problem_with(release: &ReleaseInfo, trusted: fn(Option<&str>) -> bool) -> Option<&'static str> {
     let Some(installer) = release.installer_url.as_deref() else {
         return Some("O release não tem o instalador.");
     };
-    if !is_trusted_url(Some(installer)) {
+    if !trusted(Some(installer)) {
         return Some("O instalador não vem por HTTPS do GitHub. Atualização cancelada.");
     }
     let Some(sha) = release.sha256_url.as_deref() else {
         return Some("O release não tem o arquivo .sha256 do instalador. Sem ele não dá para conferir o download, então a atualização foi cancelada.");
     };
-    if !is_trusted_url(Some(sha)) {
+    if !trusted(Some(sha)) {
         return Some("O arquivo .sha256 não vem por HTTPS do GitHub. Atualização cancelada.");
     }
     None

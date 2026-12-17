@@ -2,8 +2,13 @@
 //! `/repos/{dono}/{repositório}/releases/latest` do GitHub, a comparação de versões e as regras de segurança do download
 //! (só HTTPS de servidores do GitHub, SHA-256 obrigatório e tamanho conferido).
 
+#[cfg(windows)]
+pub mod authenticode;
 pub mod integrity;
 pub mod release;
+#[cfg(windows)]
+mod shell;
+pub mod updater;
 
 /// O nome do app (pasta de dados, User-Agent, pasta temporária da atualização).
 pub const APP_NAME: &str = "ScreenFlow";
