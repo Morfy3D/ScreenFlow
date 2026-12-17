@@ -1285,6 +1285,7 @@ name = "screenflow-settings"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "regex",
  "screenflow-media",
  "screenflow-net",
  "screenflow-room",
