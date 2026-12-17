@@ -133,7 +133,7 @@ fn opt_time(value: Option<NetTime>) -> String {
     value.map_or("null".into(), |t| format!("\"{}\"", t.to_json()))
 }
 
-fn file_json(file: &ChatFile) -> String {
+pub(crate) fn file_json(file: &ChatFile) -> String {
     let addresses = file
         .addresses
         .as_ref()
