@@ -5,6 +5,7 @@ pub mod admin;
 pub mod archive;
 pub mod attachments;
 pub mod blob;
+pub mod blob_store;
 pub mod call;
 pub mod call_controller;
 pub mod call_media;
