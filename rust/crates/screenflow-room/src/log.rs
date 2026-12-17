@@ -122,6 +122,11 @@ pub fn write(level: LogLevel, message: &str) {
     }
 }
 
+/// A hora local agora em `HH:mm:ss` (o console do servidor põe na frente de cada linha).
+pub fn clock_text() -> String {
+    chrono::Local::now().format("%H:%M:%S").to_string()
+}
+
 /// Espera o arquivo receber o que está na fila (no máximo 2 segundos).
 pub fn flush() {
     let deadline = Instant::now() + Duration::from_secs(2);

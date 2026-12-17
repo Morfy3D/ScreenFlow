@@ -9,6 +9,7 @@ publish.workspace = true
 screenflow-protocol = { path = "../screenflow-protocol" }
 screenflow-security = { path = "../screenflow-security" }
 socket2 = "0.5"
+if-addrs = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Networking_WinSock", "Win32_System_IO"] }
