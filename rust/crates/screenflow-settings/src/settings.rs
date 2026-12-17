@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::chat_columns;
 use screenflow_media::app_audio::MutedApp;
 use screenflow_media::layout::{CaptureArea, MAX_MASKS, PIP_MAX_FRACTION, PIP_MIN_FRACTION, RelativeRect};
 use screenflow_media::stream_mode::StreamMode;
@@ -488,8 +489,8 @@ impl AppSettings {
         self.control_port = valid_port(self.control_port, DEFAULT_CONTROL_PORT);
         self.discovery_port = valid_port(self.discovery_port, DEFAULT_DISCOVERY_PORT);
         self.file_port = valid_port(self.file_port, DEFAULT_FILE_PORT);
-        self.chat_channels_width = clean_width(self.chat_channels_width, 180.0, 420.0);
-        self.chat_members_width = clean_width(self.chat_members_width, 200.0, 440.0);
+        self.chat_channels_width = chat_columns::clean_channels(self.chat_channels_width);
+        self.chat_members_width = chat_columns::clean_members(self.chat_members_width);
         if !quality::FRAME_RATES.contains(&self.fps) {
             self.fps = 60;
         }
@@ -1063,11 +1064,6 @@ fn resolve_speaker<'a>(choice: Option<&'a str>, voice: Option<&'a str>) -> Optio
 
 fn valid_port(port: i32, fallback: i32) -> i32 {
     if (1024..=65535).contains(&port) { port } else { fallback }
-}
-
-/// As larguras das colunas do chat (`ChatColumns.Clean*`): dentro dos limites e arredondadas; `None` sem escolha.
-fn clean_width(width: Option<f64>, min: f64, max: f64) -> Option<f64> {
-    width.filter(|w| w.is_finite() && *w > 0.0).map(|w| fmt::round(fmt::clamp(w, min, max)))
 }
 
 /// Senha vazia é sem senha; uma senha longa demais (colada errado) também não vale.

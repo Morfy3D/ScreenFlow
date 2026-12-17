@@ -8,6 +8,7 @@ pub mod app_audio;
 pub mod audio;
 pub mod capture;
 pub mod clip;
+pub mod display;
 pub mod fmt;
 pub mod layout;
 pub mod link;
