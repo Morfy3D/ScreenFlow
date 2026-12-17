@@ -11,6 +11,7 @@ pub mod control;
 pub mod culture;
 pub mod dict;
 pub mod direct;
+pub mod direct_chat;
 pub mod direct_store;
 pub mod files;
 pub mod friends;
