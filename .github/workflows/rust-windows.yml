@@ -1,0 +1,51 @@
+name: Rust (Windows)
+
+# A parte em Rust da migração (rust/): compila, linka e roda os testes no Windows de verdade. O contêiner onde o código é
+# escrito só confere os tipos para o Windows (clippy); aqui é onde a ligação com o Windows e as DLLs carregadas em tempo de
+# execução são testadas. Não mexe nos workflows da versão em C#.
+
+concurrency:
+  group: rust-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1"]
+  pull_request:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Download FFmpeg (LGPL, a mesma build da versão em C#)
+        shell: pwsh
+        working-directory: .
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/fetch-ffmpeg.ps1
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --release -- -D warnings
+      - name: Build
+        run: cargo build --workspace --release --all-targets
+      # Os testes que precisam do FFmpeg o acham por esta variável (no app, a pasta "ffmpeg" ao lado do .exe).
+      - name: Tests
+        timeout-minutes: 30
+        env:
+          SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
+        run: cargo test --workspace --release
