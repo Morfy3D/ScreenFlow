@@ -36,7 +36,7 @@ use screenflow_security::key_exchange::KeyExchange;
 use screenflow_security::{session, PROTOCOL_VERSION};
 use uuid::Uuid;
 
-use crate::conn::{Conn, Reader};
+use screenflow_net::conn::{Conn, Reader};
 use crate::options::{ServerOptions, DISPLAY_VERSION};
 use crate::track_cache::RelayTrackCache;
 use crate::Listeners;

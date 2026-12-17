@@ -1,4 +1,4 @@
-//! Uma conexão de controle TCP do servidor. As mensagens saem por uma fila e uma thread de escrita (como o `SendAsync`
+//! Uma conexão de controle TCP (do servidor e de quem transmite). As mensagens saem por uma fila e uma thread de escrita (como o `SendAsync`
 //! do C#, que nunca trava quem manda): uma pessoa com a rede parada não segura a thread de quem transmite nem as
 //! outras pessoas. Quem para de ler por tempo demais (fila cheia ou escrita parada) é desconectado.
 
@@ -21,7 +21,7 @@ enum Outgoing {
     Close,
 }
 
-pub(crate) struct Conn {
+pub struct Conn {
     stream: TcpStream,
     queue: Mutex<Option<SyncSender<Outgoing>>>,
     closed: AtomicBool,
@@ -35,7 +35,7 @@ impl Conn {
         let (sender, receiver) = mpsc::sync_channel::<Outgoing>(QUEUE);
         let conn = Arc::new(Self { stream, queue: Mutex::new(Some(sender)), closed: AtomicBool::new(false) });
         let weak = Arc::downgrade(&conn);
-        std::thread::Builder::new().name("ScreenFlow servidor: envio".into()).spawn(move || {
+        std::thread::Builder::new().name("ScreenFlow controle: envio".into()).spawn(move || {
             use std::io::Write;
             for outgoing in receiver {
                 match outgoing {
@@ -111,7 +111,7 @@ impl Conn {
 }
 
 /// Lê as mensagens de uma conexão. Com prazo (o handshake inteiro), cada leitura espera só o que falta dele.
-pub(crate) struct Reader {
+pub struct Reader {
     stream: TcpStream,
     deadline: Option<Instant>,
 }

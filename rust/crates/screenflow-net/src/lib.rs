@@ -4,6 +4,7 @@
 
 pub mod backoff;
 pub mod candidates;
+pub mod conn;
 mod dotnet_version;
 pub mod firewall;
 pub mod gate;
