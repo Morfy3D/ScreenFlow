@@ -83,6 +83,35 @@ pub(crate) fn object_field<'a>(object: &'a Map<String, Value>, key: &str) -> Rea
     }
 }
 
+/// Um enum como o `JsonStringEnumConverter` lê: número (dentro do tipo), ou texto com o nome (sem diferenciar
+/// maiúsculas, com espaços em volta e nomes juntados por vírgula) ou com o número.
+pub(crate) fn enum_value(value: &Value, names: &[(&str, i64)], min: i64, max: i64) -> Read<i64> {
+    let in_range = |n: i64| if (min..=max).contains(&n) { Ok(n) } else { Err(Bad) };
+    match value {
+        Value::Number(n) => in_range(n.as_i64().ok_or(Bad)?),
+        Value::String(text) => {
+            let trimmed = text.trim();
+            let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                return in_range(trimmed.parse::<i64>().map_err(|_| Bad)?);
+            }
+            // Uma vírgula no fim ainda vale ("Invite,"); duas, não.
+            let list = trimmed.strip_suffix(',').unwrap_or(trimmed);
+            if list.is_empty() {
+                return Err(Bad);
+            }
+            let mut total = 0;
+            for part in list.split(',') {
+                let part = part.trim();
+                let (_, value) = names.iter().find(|(name, _)| name.eq_ignore_ascii_case(part)).ok_or(Bad)?;
+                total |= value;
+            }
+            Ok(total)
+        }
+        _ => Err(Bad),
+    }
+}
+
 pub(crate) fn read_file(object: &Map<String, Value>) -> Read<Option<ChatFile>> {
     let share = string_field(object, "Share")?;
     let name = string_field(object, "Name")?;

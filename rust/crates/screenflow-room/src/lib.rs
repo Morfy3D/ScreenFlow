@@ -27,6 +27,7 @@ pub mod json;
 pub mod links;
 pub mod mentions;
 pub mod net_time;
+pub mod notifications;
 pub mod packet;
 pub mod polls;
 pub mod private_room;

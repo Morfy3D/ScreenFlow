@@ -365,35 +365,6 @@ fn parse_file(text: &str) -> Option<Vec<RoomSpace>> {
     Some(spaces)
 }
 
-/// Um enum como o `JsonStringEnumConverter` lê: número (dentro do tipo), ou texto com o nome (sem diferenciar
-/// maiúsculas, com espaços em volta e nomes juntados por vírgula) ou com o número.
-fn enum_value(value: &Value, names: &[(&str, i64)], min: i64, max: i64) -> Read<i64> {
-    let in_range = |n: i64| if (min..=max).contains(&n) { Ok(n) } else { Err(Bad) };
-    match value {
-        Value::Number(n) => in_range(n.as_i64().ok_or(Bad)?),
-        Value::String(text) => {
-            let trimmed = text.trim();
-            let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-                return in_range(trimmed.parse::<i64>().map_err(|_| Bad)?);
-            }
-            // Uma vírgula no fim ainda vale ("Invite,"); duas, não.
-            let list = trimmed.strip_suffix(',').unwrap_or(trimmed);
-            if list.is_empty() {
-                return Err(Bad);
-            }
-            let mut total = 0;
-            for part in list.split(',') {
-                let part = part.trim();
-                let (_, value) = names.iter().find(|(name, _)| name.eq_ignore_ascii_case(part)).ok_or(Bad)?;
-                total |= value;
-            }
-            Ok(total)
-        }
-        _ => Err(Bad),
-    }
-}
-
 fn time_field(object: &Map<String, Value>, key: &str) -> Read<Option<NetTime>> {
     match object.get(key) {
         None => Ok(None),
@@ -449,7 +420,7 @@ fn read_space(object: &Map<String, Value>) -> Read<RoomSpace> {
     }
     space.network_name = stj::string_field(object, "NetworkName")?;
     if let Some(value) = object.get("KeySource") {
-        let raw = enum_value(value, &[("Network", 0), ("Invite", 1)], i32::MIN as i64, i32::MAX as i64)?;
+        let raw = stj::enum_value(value, &[("Network", 0), ("Invite", 1)], i32::MIN as i64, i32::MAX as i64)?;
         // Um número fora do enum vira "convite" no `Normalize` do C#.
         space.key_source = if raw == 0 { SpaceKeySource::Network } else { SpaceKeySource::Invite };
     }
@@ -490,7 +461,7 @@ fn read_channel(item: &Value) -> Read<Option<SpaceChannel>> {
     };
     let kind = match object.get("Kind") {
         None => 0,
-        Some(value) => enum_value(value, &[("Text", 1), ("Voice", 2)], 0, 255)?,
+        Some(value) => stj::enum_value(value, &[("Text", 1), ("Voice", 2)], 0, 255)?,
     };
     let id = stj::string_field(object, "Id")?;
     let name = stj::string_field(object, "Name")?;
