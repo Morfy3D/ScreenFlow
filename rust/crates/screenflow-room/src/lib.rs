@@ -17,6 +17,7 @@ pub mod direct;
 pub mod direct_chat;
 pub mod direct_store;
 pub mod file_download;
+pub mod file_server;
 pub mod file_shares;
 pub mod file_transfer;
 pub mod files;

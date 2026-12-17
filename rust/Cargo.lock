@@ -780,11 +780,13 @@ dependencies = [
  "screenflow-security",
  "serde_json",
  "sha2",
+ "socket2",
  "subtle",
  "unicode-general-category",
  "unicode-normalization",
  "url",
  "uuid",
+ "windows-sys 0.59.0",
  "zeroize",
 ]
 

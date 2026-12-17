@@ -25,3 +25,7 @@ unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 chrono = "0.4.46"
+socket2 = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Storage_FileSystem"] }
