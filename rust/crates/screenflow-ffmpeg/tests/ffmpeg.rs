@@ -55,7 +55,10 @@ fn encode_decode(encoder_name: &str, codec: VideoCodec) {
     assert!(!encoder.try_update_bitrate(1000), "só o NVENC muda o bitrate em tempo real");
 
     let mut decoder = VideoDecoder::new(codec, std::ptr::null_mut()).expect("decoder aberto");
-    assert!(decoder.description().ends_with("software"), "{}", decoder.description());
+    // No Linux não há D3D11VA; no Windows do CI o device pode abrir (driver básico) e o quadro cair para a CPU mesmo assim.
+    if cfg!(not(windows)) {
+        assert!(decoder.description().ends_with("software"), "{}", decoder.description());
+    }
     let mut frames = 0;
     let mut last = None;
     for packet in &packets {
@@ -74,6 +77,12 @@ fn encode_decode(encoder_name: &str, codec: VideoCodec) {
     let gray = |x: usize, y: usize| frame.pixels[(y * width + x) * 4 + 1] as i32;
     assert!(gray(100, 20) > gray(2, 2), "{} {}", gray(100, 20), gray(2, 2));
     assert!(frame.pixels.chunks(4).all(|p| p[3] == 255), "alfa opaco");
+    // A cor: V (160) acima de U (~90-130) deixa o vermelho acima do azul; U e V trocados inverteriam isso.
+    for (x, y) in [(10, 10), (160, 96), (300, 180)] {
+        let at = (y * width + x) * 4;
+        let (b, r) = (frame.pixels[at] as i32, frame.pixels[at + 2] as i32);
+        assert!(r > b + 40, "pixel {x},{y}: r={r} b={b}");
+    }
 }
 
 /// O H.264 por software que a build tiver: libx264 (builds GPL, como a do Linux dos testes) ou libopenh264 (a build
