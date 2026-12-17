@@ -24,6 +24,7 @@ pub mod files;
 pub mod friends;
 pub mod governance;
 pub mod json;
+pub mod klipy;
 pub mod links;
 pub mod mentions;
 pub mod net_time;
