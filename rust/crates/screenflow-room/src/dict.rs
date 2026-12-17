@@ -35,6 +35,11 @@ impl<K: Eq + Hash + Clone, V> DotnetDict<K, V> {
         self.index.get(key).and_then(|&i| self.slots[i].as_ref()).map(|(_, v)| v)
     }
 
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let i = *self.index.get(key)?;
+        self.slots[i].as_mut().map(|(_, v)| v)
+    }
+
     pub fn contains_key(&self, key: &K) -> bool {
         self.index.contains_key(key)
     }

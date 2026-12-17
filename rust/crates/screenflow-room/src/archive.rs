@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::attachments::{ChatFile, ChatReply, ChatSticker, ChatVoice};
 use crate::channels::{self, RoomChannelKind};
 use crate::packet::{ChatImage, RoomChatMessage, MAX_TEXT_LENGTH};
+use crate::stj::{bool_field, guid_field, int_field, object_field, read_file, read_sticker, read_voice, string_field, u64_field, Bad, Read};
 use crate::{blob, json, text};
 
 pub const FOLDER_NAME: &str = "ScreenFlow Chat";
@@ -265,135 +266,6 @@ pub fn tombstone_line(author: Uuid, message_id: u64, time_ms: i64) -> String {
 pub enum ArchiveEntry {
     Message(Option<Box<RoomChatMessage>>),
     Deleted(Uuid, u64),
-}
-
-/// Erro de leitura (o `JsonException` do C#: a linha toda é ignorada).
-struct Bad;
-
-type Read<T> = Result<T, Bad>;
-
-/// Os campos como o `System.Text.Json` lê: faltando vale o padrão; o tipo errado invalida a linha.
-fn string_field(object: &Map<String, Value>, key: &str) -> Read<Option<String>> {
-    match object.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.clone())),
-        _ => Err(Bad),
-    }
-}
-
-fn int_field<T: TryFrom<i64> + Default>(object: &Map<String, Value>, key: &str) -> Read<T> {
-    match object.get(key) {
-        None => Ok(T::default()),
-        Some(Value::Number(n)) => n.as_i64().and_then(|v| T::try_from(v).ok()).ok_or(Bad),
-        _ => Err(Bad),
-    }
-}
-
-fn u64_field(object: &Map<String, Value>, key: &str) -> Read<u64> {
-    match object.get(key) {
-        None => Ok(0),
-        Some(Value::Number(n)) => n.as_u64().ok_or(Bad),
-        _ => Err(Bad),
-    }
-}
-
-fn bool_field(object: &Map<String, Value>, key: &str) -> Read<bool> {
-    match object.get(key) {
-        None => Ok(false),
-        Some(Value::Bool(b)) => Ok(*b),
-        _ => Err(Bad),
-    }
-}
-
-/// Um Guid no formato "D" (36 letras, com traços), maiúsculas ou minúsculas.
-fn guid_field(object: &Map<String, Value>, key: &str) -> Read<Uuid> {
-    match object.get(key) {
-        None => Ok(Uuid::nil()),
-        Some(Value::String(s)) => {
-            let b = s.as_bytes();
-            let shape = b.len() == 36
-                && b.iter().enumerate().all(|(i, &c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() });
-            if shape { Uuid::parse_str(s).map_err(|_| Bad) } else { Err(Bad) }
-        }
-        _ => Err(Bad),
-    }
-}
-
-/// Base64 estrito (sem espaços, com o `=` certo), como o `System.Text.Json` lê `byte[]`.
-fn bytes_field(object: &Map<String, Value>, key: &str) -> Read<Option<Vec<u8>>> {
-    match object.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => {
-            // Como o Base64 do .NET: espaço, tab e quebras de linha no meio são ignorados.
-            let compact: String = s.chars().filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n')).collect();
-            if !compact.len().is_multiple_of(4) {
-                return Err(Bad);
-            }
-            screenflow_security::b64::decode(&compact).map(Some).ok_or(Bad)
-        }
-        _ => Err(Bad),
-    }
-}
-
-fn object_field<'a>(object: &'a Map<String, Value>, key: &str) -> Read<Option<&'a Map<String, Value>>> {
-    match object.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Object(o)) => Ok(Some(o)),
-        _ => Err(Bad),
-    }
-}
-
-fn read_file(object: &Map<String, Value>) -> Read<Option<ChatFile>> {
-    let share = string_field(object, "Share")?;
-    let name = string_field(object, "Name")?;
-    let size = int_field::<i64>(object, "Size")?;
-    let hash = string_field(object, "Hash")?;
-    let key = string_field(object, "Key")?;
-    let port = int_field::<i32>(object, "Port")?;
-    let kind = int_field::<u8>(object, "Kind")?;
-    let duration = int_field::<i32>(object, "Duration")?;
-    let addresses = match object.get("Addresses") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(items)) => {
-            let mut list = Vec::with_capacity(items.len());
-            for item in items {
-                match item {
-                    Value::String(s) => list.push(s.clone()),
-                    // Um item nulo não tem IP: no C# ele só some da lista de endereços.
-                    Value::Null => list.push(String::new()),
-                    _ => return Err(Bad),
-                }
-            }
-            Some(list)
-        }
-        _ => return Err(Bad),
-    };
-    // Com algum texto nulo o arquivo não vale (no C# o `IsValid` dá falso ou quebra).
-    let (Some(share), Some(name), Some(hash), Some(key)) = (share, name, hash, key) else { return Ok(None) };
-    Ok(Some(ChatFile { share, name, size, hash, key, port, kind, duration, addresses }))
-}
-
-fn read_voice(object: &Map<String, Value>) -> Read<Option<ChatVoice>> {
-    let id = string_field(object, "Id")?;
-    let size = int_field::<i32>(object, "Size")?;
-    let duration_ms = int_field::<i32>(object, "DurationMs")?;
-    let waveform = bytes_field(object, "Waveform")?;
-    let key = bytes_field(object, "Key")?;
-    let (Some(id), Some(waveform)) = (id, waveform) else { return Ok(None) };
-    Ok(Some(ChatVoice { id, size, duration_ms, waveform, key }))
-}
-
-fn read_sticker(object: &Map<String, Value>) -> Read<Option<ChatSticker>> {
-    let id = string_field(object, "Id")?;
-    let size = int_field::<i32>(object, "Size")?;
-    let width = int_field::<i32>(object, "Width")?;
-    let height = int_field::<i32>(object, "Height")?;
-    let animated = bool_field(object, "Animated")?;
-    let audio_ms = int_field::<i32>(object, "AudioMs")?;
-    let name = string_field(object, "Name")?;
-    let key = bytes_field(object, "Key")?;
-    let (Some(id), Some(name)) = (id, name) else { return Ok(None) };
-    Ok(Some(ChatSticker { id, size, width, height, animated, audio_ms, name, key }))
 }
 
 fn read_reply(object: &Map<String, Value>) -> Read<Option<ChatReply>> {
