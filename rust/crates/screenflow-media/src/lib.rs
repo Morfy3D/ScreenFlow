@@ -3,6 +3,7 @@
 //! gerados pela 1.8.5).
 
 pub mod adaptive;
+pub mod aggregator;
 pub mod app_audio;
 pub mod audio;
 pub mod capture;
