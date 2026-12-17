@@ -811,6 +811,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "screenflow-server"
+version = "0.1.0"
+dependencies = [
+ "screenflow-net",
+ "screenflow-protocol",
+ "screenflow-room",
+ "screenflow-security",
+ "uuid",
+]
+
+[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

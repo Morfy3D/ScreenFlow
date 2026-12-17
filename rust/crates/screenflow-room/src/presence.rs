@@ -278,45 +278,17 @@ fn is_key_name(name: &str) -> bool {
     if NAMED_KEYS.iter().any(|k| k.eq_ignore_ascii_case(name)) {
         return true;
     }
-    matches!(name.as_bytes()[0], b'F' | b'f') && parse_int(&name[1..]).is_some_and(|n| (1..=24).contains(&n))
+    matches!(name.as_bytes()[0], b'F' | b'f') && text::parse_int(&name[1..]).is_some_and(|n| (1..=24).contains(&n))
 }
 
 fn normalize_key(name: &str) -> String {
     if text::utf16_len(name) == 1 {
         return name.to_ascii_uppercase();
     }
-    if matches!(name.as_bytes()[0], b'F' | b'f') && parse_int(&name[1..]).is_some() {
+    if matches!(name.as_bytes()[0], b'F' | b'f') && text::parse_int(&name[1..]).is_some() {
         return format!("F{}", &name[1..]);
     }
     NAMED_KEYS.iter().find(|k| k.eq_ignore_ascii_case(name)).map(|k| (*k).to_owned()).unwrap_or_default()
-}
-
-/// `int.TryParse` (estilo `Integer`): espaços em volta, sinal na frente, só dígitos ASCII, e zeros nulos (`\0`) no fim.
-fn parse_int(value: &str) -> Option<i32> {
-    let white = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
-    let rest = value.trim_start_matches(white);
-    let (negative, rest) = match rest.as_bytes().first() {
-        Some(b'-') => (true, &rest[1..]),
-        Some(b'+') => (false, &rest[1..]),
-        _ => (false, rest),
-    };
-    let digits_end = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if digits_end == 0 {
-        return None;
-    }
-    let tail = rest[digits_end..].trim_start_matches(white);
-    if !tail.chars().all(|c| c == '\0') {
-        return None;
-    }
-    let mut number: i64 = 0;
-    for d in rest[..digits_end].bytes() {
-        number = number * 10 + (d - b'0') as i64;
-        if number > i32::MAX as i64 + 1 {
-            return None;
-        }
-    }
-    let number = if negative { -number } else { number };
-    i32::try_from(number).ok()
 }
 
 pub const MIN_IDLE_MINUTES: i32 = 1;

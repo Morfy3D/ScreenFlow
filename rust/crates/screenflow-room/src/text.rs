@@ -277,3 +277,31 @@ pub fn ascii_bytes(value: &str) -> Vec<u8> {
 pub fn parse_guid_n(text: &str) -> Option<uuid::Uuid> {
     (text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit())).then(|| uuid::Uuid::parse_str(text).ok()).flatten()
 }
+
+/// `int.TryParse` (estilo `Integer`): espaços em volta, sinal na frente, só dígitos ASCII, e zeros nulos (`\0`) no fim.
+pub fn parse_int(value: &str) -> Option<i32> {
+    let white = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
+    let rest = value.trim_start_matches(white);
+    let (negative, rest) = match rest.as_bytes().first() {
+        Some(b'-') => (true, &rest[1..]),
+        Some(b'+') => (false, &rest[1..]),
+        _ => (false, rest),
+    };
+    let digits_end = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_end == 0 {
+        return None;
+    }
+    let tail = rest[digits_end..].trim_start_matches(white);
+    if !tail.chars().all(|c| c == '\0') {
+        return None;
+    }
+    let mut number: i64 = 0;
+    for d in rest[..digits_end].bytes() {
+        number = number * 10 + (d - b'0') as i64;
+        if number > i32::MAX as i64 + 1 {
+            return None;
+        }
+    }
+    let number = if negative { -number } else { number };
+    i32::try_from(number).ok()
+}
