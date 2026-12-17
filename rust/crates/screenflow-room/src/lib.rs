@@ -30,6 +30,7 @@ pub mod net_time;
 pub mod notifications;
 pub mod packet;
 pub mod polls;
+pub mod presence;
 pub mod private_room;
 pub mod public_servers;
 pub mod reactions;
