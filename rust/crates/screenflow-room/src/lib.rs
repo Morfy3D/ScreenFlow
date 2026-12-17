@@ -8,6 +8,7 @@ pub mod call;
 pub mod channels;
 pub mod control;
 pub mod culture;
+pub mod dict;
 pub mod direct;
 pub mod files;
 pub mod friends;
