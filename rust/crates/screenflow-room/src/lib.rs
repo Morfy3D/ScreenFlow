@@ -7,6 +7,7 @@ pub mod attachments;
 pub mod blob;
 pub mod call;
 pub mod call_controller;
+pub mod call_media;
 pub mod channels;
 pub mod control;
 pub mod culture;
