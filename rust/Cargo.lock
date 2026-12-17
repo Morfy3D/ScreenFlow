@@ -1311,6 +1311,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "screenflow-session"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rand_core",
+ "screenflow-control",
+ "screenflow-ffmpeg",
+ "screenflow-media",
+ "screenflow-net",
+ "screenflow-protocol",
+ "screenflow-room",
+ "screenflow-security",
+ "screenflow-settings",
+ "socket2",
+ "subtle",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "screenflow-settings"
 version = "0.1.0"
 dependencies = [
