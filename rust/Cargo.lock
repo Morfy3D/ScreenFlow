@@ -1182,6 +1182,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
+name = "screenflow-control"
+version = "0.1.0"
+dependencies = [
+ "screenflow-media",
+ "screenflow-net",
+ "screenflow-room",
+ "screenflow-security",
+ "uuid",
+]
+
+[[package]]
 name = "screenflow-media"
 version = "0.1.0"
 dependencies = [
