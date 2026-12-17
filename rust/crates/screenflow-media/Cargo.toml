@@ -1,0 +1,12 @@
+[package]
+name = "screenflow-media"
+description = "Regras de mídia do ScreenFlow: qualidade, controle adaptativo, áudio e layouts (compatíveis com a versão em C#)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = "0.4.46"
+screenflow-protocol = { path = "../screenflow-protocol" }
+screenflow-room = { path = "../screenflow-room" }
+uuid = "1"
