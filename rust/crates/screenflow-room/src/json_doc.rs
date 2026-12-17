@@ -28,6 +28,7 @@ impl Json {
 struct Reader<'a> {
     b: &'a [u8],
     at: usize,
+    max_depth: usize,
 }
 
 pub const MAX_DEPTH: usize = 64;
@@ -56,7 +57,7 @@ impl Reader<'_> {
         self.space();
         match *self.b.get(self.at)? {
             b'{' => {
-                if depth >= MAX_DEPTH {
+                if depth >= self.max_depth {
                     return None;
                 }
                 self.at += 1;
@@ -82,7 +83,7 @@ impl Reader<'_> {
                 }
             }
             b'[' => {
-                if depth >= MAX_DEPTH {
+                if depth >= self.max_depth {
                     return None;
                 }
                 self.at += 1;
@@ -207,7 +208,12 @@ fn utf8_len(first: u8) -> usize {
 }
 
 pub fn parse_document(json: &str) -> Option<Json> {
-    let mut reader = Reader { b: json.as_bytes(), at: 0 };
+    parse_document_with_depth(json, MAX_DEPTH)
+}
+
+/// Com outro limite de níveis (o `JsonDocumentOptions.MaxDepth`).
+pub fn parse_document_with_depth(json: &str, max_depth: usize) -> Option<Json> {
+    let mut reader = Reader { b: json.as_bytes(), at: 0, max_depth };
     let value = reader.value(0)?;
     reader.space();
     (reader.at == reader.b.len()).then_some(value)
