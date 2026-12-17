@@ -19,6 +19,7 @@ pub mod mentions;
 pub mod packet;
 pub mod polls;
 pub mod private_room;
+pub mod public_servers;
 pub mod reactions;
 pub mod room_state;
 pub mod rules;
