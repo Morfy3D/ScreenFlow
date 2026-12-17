@@ -5,3 +5,33 @@
 pub mod options;
 pub mod channel_store;
 pub mod track_cache;
+pub mod room_relay;
+
+use std::sync::{Arc, Mutex};
+
+/// Quem quer saber que algo mudou (alguém entrou ou saiu, uma transmissão começou ou acabou, os canais mudaram). Os
+/// avisos vêm de threads do servidor, nunca de uma thread de interface.
+#[derive(Clone, Default)]
+pub struct Listeners(Arc<Mutex<Vec<(u64, Listener)>>>);
+
+type Listener = Arc<dyn Fn() + Send + Sync>;
+
+impl Listeners {
+    pub fn subscribe(&self, listener: impl Fn() + Send + Sync + 'static) -> u64 {
+        let mut list = self.0.lock().unwrap();
+        let id = list.last().map_or(1, |(id, _)| id + 1);
+        list.push((id, Arc::new(listener)));
+        id
+    }
+
+    pub fn unsubscribe(&self, id: u64) {
+        self.0.lock().unwrap().retain(|(i, _)| *i != id);
+    }
+
+    pub fn notify(&self) {
+        let list: Vec<_> = self.0.lock().unwrap().iter().map(|(_, l)| l.clone()).collect();
+        for listener in list {
+            listener();
+        }
+    }
+}

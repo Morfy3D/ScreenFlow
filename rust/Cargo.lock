@@ -814,10 +814,13 @@ dependencies = [
 name = "screenflow-server"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "rand_core",
  "screenflow-net",
  "screenflow-protocol",
  "screenflow-room",
  "screenflow-security",
+ "socket2",
  "uuid",
 ]
 

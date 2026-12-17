@@ -49,7 +49,7 @@ pub fn create_udp_with(bind: IpAddr, port: u16, ipv6: bool) -> io::Result<UdpSoc
 
 /// SIO_UDP_CONNRESET desligado: um ICMP "porta inacessível" não faz o próximo `recv_from` falhar.
 #[cfg(windows)]
-fn disable_connection_reset(socket: &Socket) {
+pub fn disable_connection_reset(socket: &Socket) {
     use std::os::windows::io::AsRawSocket;
     use windows_sys::Win32::Networking::WinSock::{WSAIoctl, SIO_UDP_CONNRESET};
     let off: u32 = 0;
