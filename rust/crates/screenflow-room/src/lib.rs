@@ -2,6 +2,7 @@
 //! partes de `Files` e `Presence` que os pacotes usam), com os mesmos bytes da versão em C#.
 
 pub mod admin;
+pub mod archive;
 pub mod attachments;
 pub mod blob;
 pub mod call;

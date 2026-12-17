@@ -24,3 +24,4 @@ unicode-general-category = "1"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+chrono = "0.4.46"
