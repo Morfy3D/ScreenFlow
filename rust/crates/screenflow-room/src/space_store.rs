@@ -16,7 +16,6 @@ use screenflow_security::{b64, secret};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::archive::NEW_LINE;
 use crate::channels::RoomChannelKind;
 use crate::json;
 use crate::net_time::NetTime;
@@ -173,82 +172,6 @@ impl SpaceStore {
 
 // ───────────────────────── Gravar ─────────────────────────
 
-/// Escreve JSON indentado como o `System.Text.Json` com `WriteIndented` (dois espaços, `[]` para lista vazia).
-struct Writer {
-    out: String,
-    depth: usize,
-    first: Vec<bool>,
-}
-
-impl Writer {
-    fn new() -> Self {
-        Self { out: String::new(), depth: 0, first: Vec::new() }
-    }
-
-    fn line(&mut self) {
-        self.out.push_str(NEW_LINE);
-        for _ in 0..self.depth {
-            self.out.push_str("  ");
-        }
-    }
-
-    /// Antes de um valor dentro de um objeto ou lista: a vírgula e a quebra de linha.
-    fn item(&mut self) {
-        if let Some(first) = self.first.last_mut() {
-            if !*first {
-                self.out.push(',');
-            }
-            *first = false;
-            self.line();
-        }
-    }
-
-    fn key(&mut self, key: &str) {
-        self.item();
-        self.out.push_str(&json::string(key));
-        self.out.push_str(": ");
-    }
-
-    fn open(&mut self, bracket: char) {
-        self.out.push(bracket);
-        self.depth += 1;
-        self.first.push(true);
-    }
-
-    fn close(&mut self, bracket: char) {
-        self.depth -= 1;
-        let empty = self.first.pop().unwrap_or(true);
-        if !empty {
-            self.line();
-        }
-        self.out.push(bracket);
-    }
-
-    fn raw(&mut self, key: &str, value: &str) {
-        self.key(key);
-        self.out.push_str(value);
-    }
-
-    fn text(&mut self, key: &str, value: Option<&str>) {
-        let value = value.map_or("null".to_string(), json::string);
-        self.raw(key, &value);
-    }
-
-    fn bool(&mut self, key: &str, value: bool) {
-        self.raw(key, if value { "true" } else { "false" });
-    }
-
-    fn strings(&mut self, key: &str, values: &[String]) {
-        self.key(key);
-        self.open('[');
-        for value in values {
-            self.item();
-            self.out.push_str(&json::string(value));
-        }
-        self.close(']');
-    }
-}
-
 fn kind_name(kind: RoomChannelKind) -> &'static str {
     match kind {
         RoomChannelKind::Text => "Text",
@@ -263,7 +186,7 @@ fn protect(key: Option<&Zeroizing<Vec<u8>>>) -> Option<String> {
 }
 
 fn file_json(spaces: &[RoomSpace]) -> String {
-    let mut w = Writer::new();
+    let mut w = json::IndentedWriter::new();
     w.open('{');
     w.raw("Version", &CURRENT_VERSION.to_string());
     w.key("Servers");
@@ -334,7 +257,7 @@ fn file_json(spaces: &[RoomSpace]) -> String {
     }
     w.close(']');
     w.close('}');
-    w.out
+    w.finish()
 }
 
 // ───────────────────────── Ler ─────────────────────────

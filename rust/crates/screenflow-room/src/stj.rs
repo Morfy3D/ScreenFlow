@@ -8,12 +8,12 @@ use uuid::Uuid;
 use crate::attachments::{ChatFile, ChatSticker, ChatVoice};
 
 /// Erro de leitura (o `JsonException` do C#: a linha toda é ignorada).
-pub(crate) struct Bad;
+pub struct Bad;
 
-pub(crate) type Read<T> = Result<T, Bad>;
+pub type Read<T> = Result<T, Bad>;
 
 /// Os campos como o `System.Text.Json` lê: faltando vale o padrão; o tipo errado invalida a linha.
-pub(crate) fn string_field(object: &Map<String, Value>, key: &str) -> Read<Option<String>> {
+pub fn string_field(object: &Map<String, Value>, key: &str) -> Read<Option<String>> {
     match object.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
@@ -21,7 +21,7 @@ pub(crate) fn string_field(object: &Map<String, Value>, key: &str) -> Read<Optio
     }
 }
 
-pub(crate) fn int_field<T: TryFrom<i64> + Default>(object: &Map<String, Value>, key: &str) -> Read<T> {
+pub fn int_field<T: TryFrom<i64> + Default>(object: &Map<String, Value>, key: &str) -> Read<T> {
     match object.get(key) {
         None => Ok(T::default()),
         Some(Value::Number(n)) => n.as_i64().and_then(|v| T::try_from(v).ok()).ok_or(Bad),
@@ -29,7 +29,7 @@ pub(crate) fn int_field<T: TryFrom<i64> + Default>(object: &Map<String, Value>, 
     }
 }
 
-pub(crate) fn u64_field(object: &Map<String, Value>, key: &str) -> Read<u64> {
+pub fn u64_field(object: &Map<String, Value>, key: &str) -> Read<u64> {
     match object.get(key) {
         None => Ok(0),
         Some(Value::Number(n)) => n.as_u64().ok_or(Bad),
@@ -37,7 +37,7 @@ pub(crate) fn u64_field(object: &Map<String, Value>, key: &str) -> Read<u64> {
     }
 }
 
-pub(crate) fn bool_field(object: &Map<String, Value>, key: &str) -> Read<bool> {
+pub fn bool_field(object: &Map<String, Value>, key: &str) -> Read<bool> {
     match object.get(key) {
         None => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
@@ -46,7 +46,7 @@ pub(crate) fn bool_field(object: &Map<String, Value>, key: &str) -> Read<bool> {
 }
 
 /// Um Guid no formato "D" (36 letras, com traços), maiúsculas ou minúsculas.
-pub(crate) fn guid_field(object: &Map<String, Value>, key: &str) -> Read<Uuid> {
+pub fn guid_field(object: &Map<String, Value>, key: &str) -> Read<Uuid> {
     match object.get(key) {
         None => Ok(Uuid::nil()),
         Some(Value::String(s)) => {
@@ -60,7 +60,7 @@ pub(crate) fn guid_field(object: &Map<String, Value>, key: &str) -> Read<Uuid> {
 }
 
 /// Base64 estrito (sem espaços, com o `=` certo), como o `System.Text.Json` lê `byte[]`.
-pub(crate) fn bytes_field(object: &Map<String, Value>, key: &str) -> Read<Option<Vec<u8>>> {
+pub fn bytes_field(object: &Map<String, Value>, key: &str) -> Read<Option<Vec<u8>>> {
     match object.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => {
@@ -75,7 +75,7 @@ pub(crate) fn bytes_field(object: &Map<String, Value>, key: &str) -> Read<Option
     }
 }
 
-pub(crate) fn object_field<'a>(object: &'a Map<String, Value>, key: &str) -> Read<Option<&'a Map<String, Value>>> {
+pub fn object_field<'a>(object: &'a Map<String, Value>, key: &str) -> Read<Option<&'a Map<String, Value>>> {
     match object.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Object(o)) => Ok(Some(o)),
@@ -85,7 +85,7 @@ pub(crate) fn object_field<'a>(object: &'a Map<String, Value>, key: &str) -> Rea
 
 /// Um enum como o `JsonStringEnumConverter` lê: número (dentro do tipo), ou texto com o nome (sem diferenciar
 /// maiúsculas, com espaços em volta e nomes juntados por vírgula) ou com o número.
-pub(crate) fn enum_value(value: &Value, names: &[(&str, i64)], min: i64, max: i64) -> Read<i64> {
+pub fn enum_value(value: &Value, names: &[(&str, i64)], min: i64, max: i64) -> Read<i64> {
     let in_range = |n: i64| if (min..=max).contains(&n) { Ok(n) } else { Err(Bad) };
     match value {
         Value::Number(n) => in_range(n.as_i64().ok_or(Bad)?),

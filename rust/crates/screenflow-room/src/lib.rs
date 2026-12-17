@@ -45,6 +45,6 @@ pub mod space_store;
 pub mod spaces;
 pub mod stage;
 pub mod status;
-pub(crate) mod stj;
+pub mod stj;
 pub mod text;
 pub mod typing;
