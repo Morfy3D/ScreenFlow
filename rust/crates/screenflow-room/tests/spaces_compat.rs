@@ -7,6 +7,7 @@ mod common;
 use common::{b, hex, lines, s, text_of, unhex};
 use screenflow_room::channels::RoomChannelKind;
 use screenflow_room::governance::SpaceOwnerHint;
+use screenflow_room::net_time::NetTime;
 use screenflow_room::spaces::{self, keys, RoomSpace, SpaceChannel, SpaceChannelTable, SpaceInvite, SpaceKnownMember, SpaceMemberDirectory};
 use uuid::Uuid;
 
@@ -40,12 +41,12 @@ fn parse_ch(text: &str) -> SpaceChannel {
 }
 
 fn mem(m: &SpaceKnownMember) -> String {
-    format!("{}|{}|{}|{}|{}", m.id.simple(), s(Some(&m.name)), s(m.signing_key.as_deref()), m.last_seen, b(m.key_changed))
+    format!("{}|{}|{}|{}|{}", m.id.simple(), s(Some(&m.name)), s(m.signing_key.as_deref()), m.last_seen.to_unix_ms(), b(m.key_changed))
 }
 
 fn parse_mem(text: &str) -> SpaceKnownMember {
     let p: Vec<&str> = text.split('|').collect();
-    SpaceKnownMember { id: guid(p[0]), name: text_of(p[1]).unwrap(), signing_key: text_of(p[2]), last_seen: p[3].parse().unwrap(), key_changed: p[4] == "1" }
+    SpaceKnownMember { id: guid(p[0]), name: text_of(p[1]).unwrap(), signing_key: text_of(p[2]), last_seen: NetTime::from_unix_ms(p[3].parse().unwrap()), key_changed: p[4] == "1" }
 }
 
 fn list<T>(text: &str, parse: impl Fn(&str) -> T) -> Vec<T> {
@@ -228,7 +229,7 @@ fn member_directories_match_csharp() {
             }
             "accept" => check(&mut failures, at, f[3], b(directory.accept_key(guid(f[1]), &text_of(f[2]).unwrap_or_default()))),
             "observe" => {
-                let got = directory.observe(guid(f[1]), text_of(f[2]).as_deref(), text_of(f[3]).as_deref(), f[4].parse().unwrap());
+                let got = directory.observe(guid(f[1]), text_of(f[2]).as_deref(), text_of(f[3]).as_deref(), NetTime::from_unix_ms(f[4].parse().unwrap()));
                 check(&mut failures, at, f[5], b(got));
             }
             "all" => {
@@ -246,7 +247,7 @@ fn spaces_normalize_like_csharp() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
     let mut failures = Vec::new();
     for f in lines(VECTORS, "space") {
-        let mut space = RoomSpace::new(0);
+        let mut space = RoomSpace::new(NetTime::MIN);
         space.id = guid(f[0]);
         space.name = text_of(f[1]).unwrap();
         space.network_name = text_of(f[2]);

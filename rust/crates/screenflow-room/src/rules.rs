@@ -9,6 +9,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use screenflow_security::b64;
 use screenflow_security::signer::{self, SpaceSigner, PUBLIC_KEY_BYTES};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -251,11 +252,21 @@ impl SpaceGovernanceState {
 
 // ───────────────────────── Motor ─────────────────────────
 
-/// O que fica guardado de um servidor (os bytes de cada certidão e registro).
+/// Um texto guardado em base64, aberto como o `Convert.FromBase64String` do .NET (espaços e quebras no meio valem).
+fn decode_stored(text: &str) -> Option<Vec<u8>> {
+    let compact: String = text.chars().filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n')).collect();
+    if compact.is_empty() || !compact.len().is_multiple_of(4) {
+        return None;
+    }
+    b64::decode(&compact)
+}
+
+/// O que fica guardado de um servidor: cada certidão e registro em base64, como o arquivo guarda (um texto que não abre
+/// é ignorado ao montar o motor, mas continua no arquivo, como na versão em C#).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceGovernanceData {
-    pub charters: Vec<Vec<u8>>,
-    pub entries: Vec<Vec<u8>>,
+    pub charters: Vec<String>,
+    pub entries: Vec<String>,
     pub expected_owner: Option<String>,
     pub auto_claim: bool,
 }
@@ -327,7 +338,7 @@ impl SpaceGovernance {
         let Some(data) = data else { return Some(this) };
         this.expected_owner = SpaceOwnerHint::parse(data.expected_owner.as_deref());
         this.auto_claim = data.auto_claim;
-        let chain: Vec<SpaceCharter> = data.charters.iter().filter_map(|b| SpaceCharter::read(b)).collect();
+        let chain: Vec<SpaceCharter> = data.charters.iter().filter_map(|t| decode_stored(t)).filter_map(|b| SpaceCharter::read(&b)).collect();
         let plain_count = chain.iter().take_while(|c| c.proof.is_empty()).count();
         let plain = &chain[..plain_count];
         let mut rest = chain[plain_count..].to_vec();
@@ -337,7 +348,7 @@ impl SpaceGovernance {
             rest.clear();
         }
         this.recompute();
-        for entry in data.entries.iter().filter_map(|b| GovernanceEntry::from_bytes(b)) {
+        for entry in data.entries.iter().filter_map(|t| decode_stored(t)).filter_map(|b| GovernanceEntry::from_bytes(&b)) {
             this.store(entry);
         }
         this.recompute();
@@ -903,8 +914,8 @@ impl SpaceGovernance {
         let mut entries: Vec<&GovernanceEntry> = self.entries.values().flat_map(|g| g.values()).collect();
         entries.sort_by_key(|e| e.version);
         SpaceGovernanceData {
-            charters: self.charters.iter().map(SpaceCharter::to_bytes).collect(),
-            entries: entries.into_iter().map(GovernanceEntry::to_bytes).collect(),
+            charters: self.charters.iter().map(|c| b64::encode(c.to_bytes())).collect(),
+            entries: entries.into_iter().map(|e| b64::encode(e.to_bytes())).collect(),
             expected_owner: self.expected_owner.as_ref().map(ToString::to_string),
             auto_claim: self.auto_claim && self.charters.is_empty(),
         }

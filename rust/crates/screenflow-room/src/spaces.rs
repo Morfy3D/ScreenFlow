@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 
 use crate::channels::{self, RoomChannel, RoomChannelKind};
 use crate::dict::DotnetDict;
+use crate::net_time::{NetTime, TICKS_PER_SECOND};
 use crate::governance::SpaceOwnerHint;
 use crate::rules::SpaceGovernanceData;
 use crate::{culture, private_room, text};
@@ -551,8 +552,8 @@ pub struct RoomSpace {
     pub adapter: Option<String>,
     pub manual_peers: Vec<String>,
     pub connected: bool,
-    /// Quando foi criado (ms desde 1970).
-    pub created: i64,
+    /// Quando foi criado.
+    pub created: NetTime,
     pub last_text_channel: Option<String>,
     pub last_voice_channel: Option<String>,
     pub channels: Vec<SpaceChannel>,
@@ -564,7 +565,7 @@ pub struct RoomSpace {
 }
 
 impl RoomSpace {
-    pub fn new(now: i64) -> Self {
+    pub fn new(now: NetTime) -> Self {
         Self {
             id: Uuid::new_v4(),
             name: "Servidor".into(),
@@ -634,18 +635,18 @@ impl RoomSpace {
 // ───────────────────────── Quem já passou pelo servidor ─────────────────────────
 
 /// Alguém que já passou pelo servidor: o nome da última vez, a chave de assinatura (fixada na primeira vez) e quando
-/// (ms desde 1970).
+/// quando.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpaceKnownMember {
     pub id: Uuid,
     pub name: String,
     pub signing_key: Option<String>,
-    pub last_seen: i64,
+    pub last_seen: NetTime,
     pub key_changed: bool,
 }
 
 pub const MAX_MEMBERS: usize = 512;
-const HOUR_MS: i64 = 60 * 60 * 1000;
+const HOUR_TICKS: i64 = 60 * 60 * TICKS_PER_SECOND;
 
 /// Quem já passou por um servidor (`SpaceMemberDirectory`), com a chave de assinatura de cada um fixada na primeira vez.
 /// Uma chave diferente depois fica marcada (`key_changed`) e não troca a fixada.
@@ -685,7 +686,7 @@ impl SpaceMemberDirectory {
 
     /// Anota que a pessoa está no servidor agora. `true` quando algo que vale guardar mudou (pessoa nova, nome, chave
     /// nova ou mais de uma hora desde a última vez).
-    pub fn observe(&mut self, id: Uuid, name: Option<&str>, signing_key: Option<&str>, now: i64) -> bool {
+    pub fn observe(&mut self, id: Uuid, name: Option<&str>, signing_key: Option<&str>, now: NetTime) -> bool {
         if id.is_nil() {
             return false;
         }
@@ -700,7 +701,7 @@ impl SpaceMemberDirectory {
                 last_seen: now,
                 key_changed,
             };
-            let changed = next.name != known.name || next.signing_key != known.signing_key || next.key_changed != known.key_changed || now - known.last_seen > HOUR_MS;
+            let changed = next.name != known.name || next.signing_key != known.signing_key || next.key_changed != known.key_changed || now.utc_ticks - known.last_seen.utc_ticks > HOUR_TICKS;
             self.members.insert(id, if changed { next } else { SpaceKnownMember { last_seen: now, ..known } });
             return changed;
         }

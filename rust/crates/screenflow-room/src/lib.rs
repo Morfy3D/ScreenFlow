@@ -30,6 +30,7 @@ pub mod reactions;
 pub mod room_state;
 pub mod rules;
 pub mod server;
+pub mod space_store;
 pub mod spaces;
 pub mod stage;
 pub mod status;
