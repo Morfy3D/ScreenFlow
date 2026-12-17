@@ -10,6 +10,7 @@ pub mod call;
 pub mod call_controller;
 pub mod call_media;
 pub mod channels;
+pub mod cloud_folders;
 pub mod control;
 pub mod culture;
 pub mod dict;
