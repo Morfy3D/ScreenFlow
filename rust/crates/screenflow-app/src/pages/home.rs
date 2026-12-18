@@ -1,7 +1,7 @@
 //! O Início (`HomePage.xaml`): os amigos com as abas Disponível, Todos, Pendente, Transmissões e Adicionar amigo, a busca,
 //! e a coluna "Ativo agora" à direita.
 
-use crate::model::{FriendRow, FriendState, Home, HomeTab, StreamRow, Suggestion, unread_text};
+use crate::model::{FriendRow, FriendState, Home, HomeSection, HomeTab, StreamRow, Suggestion, unread_text};
 use crate::theme::Theme;
 use crate::ui::avatar::{self, Avatar};
 use crate::ui::fonts::{Weight, font, icon};
@@ -105,6 +105,25 @@ pub fn listing(home: &Home) -> Listing<'_> {
             });
             Listing { header, rows: Rows::Suggestions(list), empty }
         }
+    }
+}
+
+/// Abre uma aba do Início; a de transmissões marca "Assistir transmissões" na coluna e as outras, "Amigos".
+pub fn select_tab(home: &mut Home, section: &mut HomeSection, tab: HomeTab) {
+    home.tab = tab;
+    *section = if tab == HomeTab::Streams { HomeSection::Streams } else { HomeSection::Friends };
+}
+
+/// Um item do topo da coluna do Início (`HomeStreams_Click` e os outros): Amigos volta para os amigos disponíveis se
+/// estava nas transmissões, Assistir transmissões abre a aba delas. Os pacotes de figurinhas só marcam o item.
+pub fn select_section(home: &mut Home, section: &mut HomeSection, picked: HomeSection) {
+    match picked {
+        HomeSection::Streams => select_tab(home, section, HomeTab::Streams),
+        HomeSection::Friends => {
+            let tab = if home.tab == HomeTab::Streams { HomeTab::Available } else { home.tab };
+            select_tab(home, section, tab);
+        }
+        HomeSection::Stickers => *section = HomeSection::Stickers,
     }
 }
 
@@ -446,5 +465,23 @@ fn active_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, left: f32,
             let r = Rect::from_min_size(pos2(inner.min.x + i as f32 * 26.0, y), vec2(22.0, 22.0));
             avatar::paint(ui.painter(), gradients, r, &Avatar { name, palette: *palette, photo: None, font_size: 9.0 });
         }
+    }
+}
+
+#[cfg(test)]
+mod nav_tests {
+    use super::*;
+
+    #[test]
+    fn streams_tab_and_section_follow_each_other() {
+        let mut home = Home::default();
+        let mut section = HomeSection::Friends;
+        select_section(&mut home, &mut section, HomeSection::Streams);
+        assert_eq!((home.tab, section), (HomeTab::Streams, HomeSection::Streams));
+        select_section(&mut home, &mut section, HomeSection::Friends);
+        assert_eq!((home.tab, section), (HomeTab::Available, HomeSection::Friends));
+        select_tab(&mut home, &mut section, HomeTab::Pending);
+        select_section(&mut home, &mut section, HomeSection::Friends);
+        assert_eq!(home.tab, HomeTab::Pending);
     }
 }

@@ -124,7 +124,10 @@ impl Desktop {
                     self.shell.set_theme(ctx, Theme::new(mode, Some(color)));
                 }
                 Action::OpenDirect => self.model.showing_direct = true,
-                Action::HomeSection(section) => self.model.home_section = section,
+                Action::HomeSection(section) => {
+                    let model = &mut self.model;
+                    crate::pages::home::select_section(&mut model.home, &mut model.home_section, section);
+                }
                 Action::OpenConversation(id) => {
                     for row in &mut self.model.direct {
                         row.selected = row.id == id;
@@ -169,7 +172,11 @@ impl eframe::App for Desktop {
         resize_borders(&ctx);
         self.shell.show(ui, &mut self.model, |ui, theme, gradients, model| {
             if model.showing_direct {
-                crate::pages::home::show(ui, theme, gradients, &mut model.home);
+                for action in crate::pages::home::show(ui, theme, gradients, &mut model.home) {
+                    if let crate::pages::home::HomeAction::Tab(tab) = action {
+                        crate::pages::home::select_tab(&mut model.home, &mut model.home_section, tab);
+                    }
+                }
             } else {
                 // Por enquanto com os dados de demonstração: a mensagem escrita entra só na lista desta janela.
                 for action in crate::pages::chat::show(ui, theme, gradients, &mut model.chat) {
