@@ -11,6 +11,7 @@ pub mod host;
 pub mod media;
 pub mod noise;
 pub mod stream_audio;
+pub mod system_audio;
 pub mod viewer;
 pub mod voice_engine;
 mod signal;
