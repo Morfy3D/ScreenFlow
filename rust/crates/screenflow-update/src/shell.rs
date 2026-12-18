@@ -33,3 +33,49 @@ pub fn open(path: &Path, arguments: &str) -> Result<(), u32> {
     let _ = null_mut::<()>();
     Ok(())
 }
+
+/// Por que o programa como administrador não rodou até o fim.
+pub enum RunError {
+    /// O pedido de permissão do Windows foi recusado (1223).
+    Refused,
+    /// Quem usa o app desistiu de esperar (o instalador continua sozinho).
+    Cancelled,
+    /// Outro erro do Windows.
+    Windows(u32),
+}
+
+/// Roda como administrador (o Windows pede permissão), na pasta do arquivo, e espera terminar: o código de saída.
+pub fn run_as_admin_and_wait(path: &Path, arguments: &str, cancel: &std::sync::atomic::AtomicBool) -> Result<u32, RunError> {
+    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    let file = wide(path.as_os_str());
+    let parameters = wide(std::ffi::OsStr::new(arguments));
+    let verb = wide(std::ffi::OsStr::new("runas"));
+    let folder = wide(path.parent().map(|p| p.as_os_str()).unwrap_or_default());
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = parameters.as_ptr();
+    info.lpDirectory = folder.as_ptr();
+    info.nShow = SW_SHOWNORMAL;
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let code = unsafe { GetLastError() };
+        return Err(if code == 1223 { RunError::Refused } else { RunError::Windows(code) });
+    }
+    if info.hProcess.is_null() {
+        return Err(RunError::Windows(0));
+    }
+    let result = loop {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            break Err(RunError::Cancelled);
+        }
+        if unsafe { WaitForSingleObject(info.hProcess, 200) } != WAIT_TIMEOUT {
+            let mut code = 0u32;
+            break if unsafe { GetExitCodeProcess(info.hProcess, &mut code) } != 0 { Ok(code) } else { Err(RunError::Windows(unsafe { GetLastError() })) };
+        }
+    };
+    unsafe { CloseHandle(info.hProcess) };
+    result
+}

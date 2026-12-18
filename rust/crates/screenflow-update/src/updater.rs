@@ -70,26 +70,7 @@ impl Updater {
 
     /// Com outro endereço do último release, outra regra de confiança e outra pasta (para os testes).
     pub fn with(current: Version, latest_url: String, trusted: TrustPolicy, folder: PathBuf) -> Self {
-        #[cfg(windows)]
-        let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-        // Fora do Windows (só nos testes) o rustls com o ring, que não precisa de compilador C no Windows. O aviso de
-        // "sem algoritmos pós-quânticos" não importa para os testes.
-        #[cfg(not(windows))]
-        #[allow(deprecated)]
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(RootCerts::WebPki)
-            .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-            .build();
-        let agent: Agent = Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(Duration::from_secs(10 * 60)))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .user_agent(format!("{APP_NAME}/{current}"))
-            .accept("application/vnd.github+json")
-            .build()
-            .into();
+        let agent = agent(&format!("{APP_NAME}/{current}"));
         Self { agent, current, latest_url, trusted, folder }
     }
 
@@ -120,20 +101,7 @@ impl Updater {
     /// Um GET que segue os redirecionamentos conferindo cada endereço: todos têm que ser HTTPS de um servidor do GitHub.
     /// (O C# confere só o endereço final; conferir cada passo é mais estrito e dá no mesmo para o GitHub.)
     fn get(&self, url: &str) -> Result<Response<ureq::Body>, GetError> {
-        let mut url = url.to_string();
-        for _ in 0..=MAX_REDIRECTS {
-            if !(self.trusted)(Some(&url)) {
-                return Err(GetError::Untrusted);
-            }
-            let response = self.agent.get(&url).call().map_err(GetError::Network)?;
-            let status = response.status().as_u16();
-            if !matches!(status, 301 | 302 | 303 | 307 | 308) {
-                return Ok(response);
-            }
-            let location = response.headers().get("location").and_then(|v| v.to_str().ok()).ok_or(GetError::Untrusted)?;
-            url = resolve(&url, location).ok_or(GetError::Untrusted)?;
-        }
-        Err(GetError::Untrusted)
+        get_trusted(&self.agent, url, self.trusted)
     }
 
     fn get_checksum(&self, url: &str) -> Result<String, UpdateError> {
@@ -244,9 +212,52 @@ impl Updater {
 
 const REDIRECTED: &str = "O download foi redirecionado para fora do GitHub. Atualização cancelada.";
 
-enum GetError {
+pub(crate) enum GetError {
     Untrusted,
     Network(ureq::Error),
+}
+
+/// O cliente HTTPS dos downloads: o HTTPS do Windows, 10 minutos no máximo, sem seguir redirecionamentos sozinho
+/// (cada um é conferido por [`get_trusted`]).
+pub(crate) fn agent(user_agent: &str) -> Agent {
+    #[cfg(windows)]
+    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
+    // Fora do Windows (só nos testes) o rustls com o ring, que não precisa de compilador C no Windows. O aviso de
+    // "sem algoritmos pós-quânticos" não importa para os testes.
+    #[cfg(not(windows))]
+    #[allow(deprecated)]
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .root_certs(RootCerts::WebPki)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(Duration::from_secs(10 * 60)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .user_agent(user_agent)
+        .accept("application/vnd.github+json")
+        .build()
+        .into()
+}
+
+/// Um GET que segue os redirecionamentos conferindo cada endereço com `trusted`.
+pub(crate) fn get_trusted(agent: &Agent, url: &str, trusted: TrustPolicy) -> Result<Response<ureq::Body>, GetError> {
+    let mut url = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        if !trusted(Some(&url)) {
+            return Err(GetError::Untrusted);
+        }
+        let response = agent.get(&url).call().map_err(GetError::Network)?;
+        let status = response.status().as_u16();
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(response);
+        }
+        let location = response.headers().get("location").and_then(|v| v.to_str().ok()).ok_or(GetError::Untrusted)?;
+        url = resolve(&url, location).ok_or(GetError::Untrusted)?;
+    }
+    Err(GetError::Untrusted)
 }
 
 /// O endereço de um redirecionamento: absoluto, ou relativo à raiz do servidor ("/caminho").
