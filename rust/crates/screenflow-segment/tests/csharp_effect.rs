@@ -1,6 +1,7 @@
 //! O fundo da câmera dá os mesmos bytes da 1.8.5. Os hashes em `data/csharp_fake.txt` saíram do `CameraBackground.cs`
 //! original, com o mesmo roteiro e um modelo falso no lugar do ONNX (a conta do modelo de verdade depende da CPU; a
-//! do resto, não). Com `SCREENFLOW_ONNXRUNTIME_DIR`, o mesmo roteiro também roda com o modelo de verdade.
+//! do resto, não). Com `SCREENFLOW_ONNXRUNTIME_DIR`, o mesmo roteiro também roda com o modelo de verdade e confere com
+//! `data/csharp_real.txt` (saído do C# num PC Linux; o CI do Windows dá os mesmos bytes).
 
 use screenflow_segment::effect::{CameraBackgroundProcessor, CameraEffectMode, Frame, SIDE, Segmenter};
 use screenflow_segment::onnx::OnnxSegmenter;
@@ -102,7 +103,11 @@ fn the_real_model_when_the_library_is_there() {
     let mut model = OnnxSegmenter::open().unwrap();
     let mask = model.segment(&vec![0.5; 3 * SIDE * SIDE]).unwrap();
     assert!(mask.len() >= SIDE * SIDE);
-    for line in run(CameraBackgroundProcessor::new(|| OnnxSegmenter::open().map(|s| Box::new(s) as Box<dyn Segmenter>), Some(Box::new(image)))) {
+    let got = run(CameraBackgroundProcessor::new(|| OnnxSegmenter::open().map(|s| Box::new(s) as Box<dyn Segmenter>), Some(Box::new(image))));
+    for line in &got {
         eprintln!("{line}");
     }
+    // Os hashes do C# com o modelo de verdade (num PC Linux); o CI do Windows deu os mesmos.
+    let expected: Vec<String> = include_str!("data/csharp_real.txt").lines().map(str::to_string).collect();
+    assert_eq!(got, expected);
 }

@@ -80,7 +80,7 @@ jobs:
         env:
           SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
         run: cargo test -p screenflow-wincapture --release --test windows -- --nocapture --test-threads=1
-      # O fundo da câmera com o modelo de verdade no ONNX Runtime da 1.8.5 (os hashes dependem da CPU: só à mostra).
+      # O fundo da câmera com o modelo de verdade no ONNX Runtime da 1.8.5 (os mesmos bytes do C#), com a saída à mostra.
       - name: Fundo da câmera (detalhes)
         timeout-minutes: 5
         env:
@@ -116,6 +116,13 @@ jobs:
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD/csharp-1.8.5.png")
+          # O artefato fica num servidor que o ambiente de desenvolvimento não alcança: a foto também vai para o log.
+          $small = New-Object System.Drawing.Bitmap $bmp, ([int]($b.Width * 3 / 4)), ([int]($b.Height * 3 / 4))
+          $ms = New-Object System.IO.MemoryStream
+          $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          Write-Output "FOTO-INICIO csharp-1.8.5"
+          Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+          Write-Output "FOTO-FIM"
           Stop-Process -Id $p.Id -Force
       - name: Guardar a foto da 1.8.5
         if: always()
