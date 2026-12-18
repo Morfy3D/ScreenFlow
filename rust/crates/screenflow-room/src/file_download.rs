@@ -684,7 +684,7 @@ impl Inner {
             (self.random.lock().unwrap())(RANDOM_BYTES).try_into().map_err(|_| Stop::Io(io::Error::other("sorteio")))?;
         protocol::write_until(&mut stream, &protocol::request(&share, *written, &client_random, &key), deadline)?;
         let mut header = [0u8; RESPONSE_BYTES];
-        protocol::read_until(&mut stream, &mut header, deadline)?;
+        protocol::read_until_or_stop(&mut stream, &mut header, deadline, Some(&self.stop))?;
         let response = protocol::read_response(&header).ok_or_else(|| io::Error::other("Resposta estranha do outro PC."))?;
         if response.status != FileTransferStatus::Ok {
             return Err(Stop::Refused(response.status));
@@ -699,13 +699,13 @@ impl Inner {
         let mut length_bytes = [0u8; FRAME_HEADER_BYTES];
         for index in *written / CHUNK_BYTES as i64..protocol::chunk_count(size) {
             let expected = protocol::chunk_length(size, index);
-            protocol::read_until(&mut stream, &mut length_bytes, deadline)?;
+            protocol::read_until_or_stop(&mut stream, &mut length_bytes, deadline, Some(&self.stop))?;
             // O tamanho do bloco já é sabido: qualquer outro número é o outro lado errado (e nunca vira memória gasta).
             if i32::from_be_bytes(length_bytes) as i64 != expected as i64 {
                 return Err(io::Error::other("Bloco de tamanho errado.").into());
             }
             let data = &mut buffer[..expected + TAG_BYTES];
-            protocol::read_until(&mut stream, data, deadline)?;
+            protocol::read_until_or_stop(&mut stream, data, deadline, Some(&self.stop))?;
             deadline = Instant::now() + stall;
             if cipher.open_in_place(index, data).is_none() {
                 return Err(io::Error::other("Um bloco chegou mexido.").into());

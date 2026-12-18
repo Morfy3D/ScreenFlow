@@ -224,18 +224,35 @@ impl FrameCipher {
 /// Lê `buffer` inteiro até `deadline` (o prazo vale para a leitura toda, não para cada pedaço que chega: quem manda um
 /// byte de cada vez não segura a conexão).
 pub(crate) fn read_until(stream: &mut std::net::TcpStream, buffer: &mut [u8], deadline: std::time::Instant) -> std::io::Result<()> {
+    read_until_or_stop(stream, buffer, deadline, None)
+}
+
+/// Como [`read_until`], mas confere `stop` a cada 250 ms: no Windows, fechar o socket por outra thread (`shutdown`) não
+/// solta uma leitura parada, então pausar um download esperaria a rede lenta até o prazo.
+pub(crate) fn read_until_or_stop(
+    stream: &mut std::net::TcpStream,
+    buffer: &mut [u8],
+    deadline: std::time::Instant,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<()> {
     use std::io::{ErrorKind, Read};
+    const SLICE: std::time::Duration = std::time::Duration::from_millis(250);
     let mut done = 0;
     while done < buffer.len() {
+        if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
+            return Err(ErrorKind::ConnectionAborted.into());
+        }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Err(ErrorKind::TimedOut.into());
         }
-        stream.set_read_timeout(Some(left))?;
+        stream.set_read_timeout(Some(if stop.is_some() { left.min(SLICE) } else { left }))?;
         match stream.read(&mut buffer[done..]) {
             Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
             Ok(n) => done += n,
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            // Com `stop`, o prazo curto é só para conferir a parada: segue até o prazo de verdade.
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) && stop.is_some() => {}
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Err(ErrorKind::TimedOut.into()),
             Err(e) => return Err(e),
         }
