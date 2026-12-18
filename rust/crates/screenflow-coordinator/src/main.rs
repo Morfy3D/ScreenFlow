@@ -1,6 +1,6 @@
 use screenflow_coordinator::server::{CoordinatorOptions, CoordinatorServer};
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -31,8 +31,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .parse::<SocketAddr>()?;
     let token_env = option(&args, "--token-env")?.unwrap_or_else(|| "SCREENFLOW_COORDINATOR_TOKEN".into());
     let token = std::env::var(&token_env).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("defina a variável {token_env} com um token forte de pelo menos 20 bytes")))?;
+    let mut options = CoordinatorOptions::new(tcp_bind, udp_bind, token);
+    options.udp_advertise_ip = option(&args, "--udp-advertise-ip")?
+        .map(|value| value.parse::<IpAddr>())
+        .transpose()?;
 
-    let server = CoordinatorServer::bind(CoordinatorOptions::new(tcp_bind, udp_bind, token))?;
+    let server = CoordinatorServer::bind(options)?;
     server.start()?;
 
     let stopping = Arc::new(AtomicBool::new(false));
@@ -68,11 +72,12 @@ fn print_help() {
         "ScreenFlow Coordinator - coordenação P2P sem retransmissão de mídia
 
 Uso:
-  screenflow-coordinator [--tcp ENDERECO] [--udp ENDERECO] [--token-env NOME]
+  screenflow-coordinator [--tcp ENDERECO] [--udp ENDERECO] --udp-advertise-ip IP [--token-env NOME]
 
 Padrões:
   TCP: [::]:47820
   UDP: [::]:47821
+  IP UDP anunciado: obrigatório com bind curinga (ex.: 189.12.83.71)
   Token: variável SCREENFLOW_COORDINATOR_TOKEN
 
 O token não deve ser passado na linha de comando. Configure-o no ambiente do serviço.
