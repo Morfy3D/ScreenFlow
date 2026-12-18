@@ -28,6 +28,7 @@ pub(super) struct VoiceSettings {
     sensitivity: f64,
     mic_gain_db: f64,
     auto_gain: bool,
+    noise_suppression: bool,
     leveler: bool,
     push_to_talk: bool,
     sounds: bool,
@@ -47,6 +48,7 @@ impl VoiceSettings {
             sensitivity: 0.6,
             mic_gain_db: 0.0,
             auto_gain: true,
+            noise_suppression: false,
             leveler: true,
             push_to_talk: false,
             sounds: true,
@@ -123,6 +125,7 @@ impl NetworkRoom {
             engine.set_deafened(deafened);
             engine.set_mic_gain_db(settings.mic_gain_db);
             engine.set_auto_gain(settings.auto_gain);
+            engine.set_noise_suppression(settings.noise_suppression);
             engine.set_leveler(settings.leveler);
             engine.set_push_to_talk(settings.push_to_talk);
             for (peer, volume) in &settings.peer_volumes {
@@ -260,6 +263,18 @@ impl NetworkRoom {
         lock(&self.inner.voice_settings).auto_gain = value;
         if let Some(voice) = self.voice() {
             voice.set_auto_gain(value);
+        }
+    }
+
+    /// (1.7.0) Cancelamento de ruído do microfone (RNNoise).
+    pub fn noise_suppression(&self) -> bool {
+        lock(&self.inner.voice_settings).noise_suppression
+    }
+
+    pub fn set_noise_suppression(&self, value: bool) {
+        lock(&self.inner.voice_settings).noise_suppression = value;
+        if let Some(voice) = self.voice() {
+            voice.set_noise_suppression(value);
         }
     }
 

@@ -2,8 +2,10 @@
 //! microfone → portão de voz → ganho automático, compressor e limitador → Opus; e, na volta, um decoder, um nivelador e
 //! um buffer por pessoa, todos somados numa saída só ([`VoiceMix`]). Só manda áudio quando tem voz (e não está mudo);
 //! cada quadro leva o anterior junto. O microfone ([`VoiceInput`]) e a placa de som ([`OutputOpener`]) são do sistema
-//! (WASAPI no Windows); aqui fica só o que não depende dele. O cancelamento de ruído (RNNoise) ainda não foi portado.
+//! (WASAPI no Windows); aqui fica só o que não depende dele. (1.7.0) O cancelamento de ruído (RNNoise, [`NoiseSuppressor`])
+//! vem antes do ganho do microfone e do portão.
 
+use crate::noise::NoiseSuppressor;
 use crate::stream_audio::{OutputOpener, PlaybackSource, SpeakerOutput, now};
 use screenflow_ffmpeg::audio::{OpusDecoder, OpusEncoder, voice_format};
 use screenflow_media::audio::{AudioFrameAction, PushToTalk, VoiceGate, classify_audio_frame, rms_db};
@@ -112,6 +114,8 @@ struct Encoding {
     gate: VoiceGate,
     processor: VoiceProcessor,
     push_to_talk: PushToTalk,
+    noise: NoiseSuppressor,
+    noise_suppression: bool,
     work: Vec<f32>,
     previous: Vec<u8>,
     sequence: u32,
@@ -142,6 +146,9 @@ impl Sending {
         let count = input.len().min(encoding.work.len());
         encoding.work[..count].copy_from_slice(&input[..count]);
         let frame = &mut encoding.work[..count];
+        if encoding.noise_suppression {
+            encoding.noise.process(frame);
+        }
         encoding.processor.apply_manual_gain(frame);
         let open = encoding.push_to_talk.should_send(encoding.gate.process(frame), self.tick_ms());
         if self.muted.load(Ordering::SeqCst) || !open {
@@ -248,6 +255,8 @@ impl VoiceEngine {
             gate,
             processor: VoiceProcessor::new(voice_format::SAMPLE_RATE),
             push_to_talk: PushToTalk::new(),
+            noise: NoiseSuppressor::new(),
+            noise_suppression: false,
             work: vec![0f32; voice_format::FRAME_SAMPLES as usize],
             previous: Vec::new(),
             sequence: 0,
@@ -371,9 +380,20 @@ impl VoiceEngine {
         lock(&self.sending.encoding).processor.auto_gain_db()
     }
 
-    /// (1.7.0) O cancelamento de ruído (RNNoise) ainda não foi portado: nunca está disponível aqui.
+    /// (1.7.0) Cancelamento de ruído (RNNoise) no microfone, antes do portão de voz.
+    pub fn noise_suppression(&self) -> bool {
+        lock(&self.sending.encoding).noise_suppression
+    }
+
+    /// Liga ou desliga o cancelamento de ruído (só liga se a biblioteca carregou).
+    pub fn set_noise_suppression(&self, value: bool) {
+        let mut encoding = lock(&self.sending.encoding);
+        encoding.noise_suppression = value && encoding.noise.available();
+    }
+
+    /// O cancelamento de ruído está disponível neste PC (a biblioteca carregou).
     pub fn noise_suppression_available(&self) -> bool {
-        false
+        lock(&self.sending.encoding).noise.available()
     }
 
     /// Apertar para falar: com ele ligado, a voz só vai enquanto a tecla está apertada.

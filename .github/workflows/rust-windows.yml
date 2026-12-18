@@ -51,6 +51,11 @@ jobs:
         run: |
           dotnet build tests/ScreenFlow.Interop --configuration Release --output interop-bin
           Copy-Item third_party/ffmpeg/bin -Destination interop-bin/ffmpeg -Recurse
+          # O RNNoise da versão em C# (pacote YellowDogMan.RRNoise.NET), para o teste do cancelamento de ruído.
+          New-Item -ItemType Directory -Force rnnoise | Out-Null
+          $dll = Get-ChildItem interop-bin -Recurse -Filter rnnoise.dll | Where-Object { $_.FullName -notlike '*win-x86*' -and $_.FullName -notlike '*arm*' } | Select-Object -First 1
+          if (-not $dll) { throw "rnnoise.dll não encontrado na build do interop" }
+          Copy-Item $dll.FullName -Destination rnnoise/
       - name: Clippy
         run: cargo clippy --workspace --all-targets --release -- -D warnings
       - name: Build
@@ -61,4 +66,5 @@ jobs:
         env:
           SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
           SCREENFLOW_CSHARP_INTEROP: ${{ github.workspace }}\interop-bin\ScreenFlow.Interop.exe
+          SCREENFLOW_RNNOISE_DIR: ${{ github.workspace }}\rnnoise
         run: cargo test --workspace --release --no-fail-fast
