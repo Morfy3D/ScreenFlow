@@ -272,7 +272,11 @@ fn persistencia_grava_depois_da_ultima_mudanca_e_ao_fechar() {
     std::thread::sleep(Duration::from_millis(200));
     // Ainda dentro do intervalo depois da última mudança: nada gravado.
     assert!(saved().is_empty());
-    std::thread::sleep(Duration::from_millis(400));
+    // Grava logo depois do intervalo (no CI do Windows a thread pode acordar um pouco depois: espera até 3 s).
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while saved().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let ids: Vec<String> = saved().into_iter().map(|n| n.id).collect();
     assert_eq!(ids, ["a", "c"], "do mais antigo para o mais novo, sem a versão nova");
     post("d", NotificationKind::MENTION);

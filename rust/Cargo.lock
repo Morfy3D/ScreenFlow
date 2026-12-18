@@ -1239,6 +1239,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "screenflow-netroom"
+version = "0.1.0"
+dependencies = [
+ "rand_core",
+ "screenflow-net",
+ "screenflow-protocol",
+ "screenflow-room",
+ "screenflow-session",
+ "socket2",
+ "uuid",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "screenflow-protocol"
 version = "0.1.0"
 dependencies = [
