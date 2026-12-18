@@ -89,6 +89,14 @@ impl Desktop {
             }
             SettingsAction::RefreshMicrophones => self.model.settings.microphones = microphones(),
             SettingsAction::RefreshSpeakers => self.model.settings.speakers = speakers(),
+            SettingsAction::RefreshServer => self.model.settings.set_networks(&up_networks()),
+            SettingsAction::OpenLogs => {
+                let dir = screenflow_settings::settings::data_directory().join("logs");
+                let _ = std::fs::create_dir_all(&dir);
+                if let Err(error) = std::process::Command::new("explorer").arg(&dir).spawn() {
+                    screenflow_room::log::warn(&format!("Não foi possível abrir a pasta de logs: {error}"));
+                }
+            }
             // Ainda não passados para a versão em Rust: não fazem nada em vez de fingir.
             SettingsAction::AutoConfigure
             | SettingsAction::ChoosePhoto
@@ -102,7 +110,8 @@ impl Desktop {
             | SettingsAction::ArchiveDrive
             | SettingsAction::ArchiveOpen
             | SettingsAction::PrivateCreate { .. }
-            | SettingsAction::PrivateJoin(_) => {}
+            | SettingsAction::PrivateJoin(_)
+            | SettingsAction::RefreshDiagnostics => {}
         }
     }
 
@@ -134,6 +143,7 @@ impl Desktop {
                     view.start_with_windows = crate::startup_win::is_enabled();
                     view.microphones = microphones();
                     view.speakers = speakers();
+                    view.set_networks(&up_networks());
                 }
                 Action::ToggleMute => self.model.me.muted = !self.model.me.muted,
                 Action::ToggleDeafen => self.model.me.deafened = !self.model.me.deafened,
@@ -190,6 +200,10 @@ impl eframe::App for Desktop {
         }
         self.handle(&ctx);
     }
+}
+
+fn up_networks() -> Vec<screenflow_net::local_networks::LocalNetworkAddress> {
+    screenflow_net::local_networks::list().into_iter().filter(|a| a.is_up).collect()
 }
 
 fn microphones() -> Vec<settings::Device> {

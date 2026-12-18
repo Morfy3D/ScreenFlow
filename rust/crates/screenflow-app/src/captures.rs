@@ -27,7 +27,7 @@ struct Scene {
     settings: Option<Nav>,
 }
 
-const SCENES: [Scene; 9] = [
+const SCENES: [Scene; 11] = [
     Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, server: false, settings: None },
     Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, server: false, settings: None },
     Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), server: false, settings: None },
@@ -37,6 +37,8 @@ const SCENES: [Scene; 9] = [
     Scene { name: "07-configuracoes-perfil", mode: Mode::Light, color: None, server: false, settings: Some(Nav::Profile) },
     Scene { name: "08-configuracoes-voz", mode: Mode::Dark, color: None, server: false, settings: Some(Nav::Voice) },
     Scene { name: "09-configuracoes-player", mode: Mode::Dark, color: Some("azul"), server: false, settings: Some(Nav::Player) },
+    Scene { name: "10-configuracoes-servidor", mode: Mode::Dark, color: None, server: false, settings: Some(Nav::Server) },
+    Scene { name: "11-configuracoes-rede", mode: Mode::Light, color: None, server: false, settings: Some(Nav::Network) },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
@@ -59,6 +61,7 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
             current.theme = i32::from(scene.mode == Mode::Light);
             current.color_theme = scene.color.map(String::from);
             model.settings.open_with(&current, nav, "PC-SALA");
+            model.settings.set_networks(&demo::networks());
         }
         let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| {
             shell.show(ui, &mut model, |ui, theme, gradients, model| {

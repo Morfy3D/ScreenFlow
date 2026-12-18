@@ -183,3 +183,13 @@ pub fn home() -> Home {
         ..Default::default()
     }
 }
+
+/// As redes da demonstração (as da foto da 1.8.5): o Tailscale e o Radmin VPN ligados.
+pub fn networks() -> Vec<screenflow_net::local_networks::LocalNetworkAddress> {
+    use screenflow_net::local_networks::{LocalNetworkAddress, NetworkKind};
+    use std::net::Ipv4Addr;
+    vec![
+        LocalNetworkAddress { adapter: "Tailscale".into(), address: Ipv4Addr::new(100, 101, 102, 103), kind: NetworkKind::Tailscale, is_up: true },
+        LocalNetworkAddress { adapter: "Radmin VPN".into(), address: Ipv4Addr::new(26, 12, 34, 56), kind: NetworkKind::Radmin, is_up: true },
+    ]
+}

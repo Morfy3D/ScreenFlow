@@ -177,6 +177,20 @@ pub fn card(ui: &Ui, theme: &Theme, rect: Rect, radius: f32, fill_key: &str) {
 /// Um campo de texto com o visual do tema (`TextBox`): fundo `SurfaceSunken`, borda `BorderStrong` (destaque com o foco,
 /// `TextSubtle` com o mouse em cima) e o texto de exemplo em `TextSubtle`.
 pub fn text_box(ui: &mut Ui, theme: &Theme, rect: Rect, value: &mut String, placeholder: &str, font_size: f32, padding: Vec2) -> Response {
+    text_box_styled(ui, theme, rect, value, &BoxStyle { placeholder, font: font(font_size, Weight::Regular), padding, password: false })
+}
+
+/// Como uma caixa de texto aparece: a dica, a fonte (a mono nos endereços e portas), a margem e se esconde o texto.
+pub struct BoxStyle<'a> {
+    pub placeholder: &'a str,
+    pub font: egui::FontId,
+    pub padding: Vec2,
+    /// `PasswordBox`: mostra bolinhas no lugar das letras.
+    pub password: bool,
+}
+
+/// A caixa de texto com o estilo dado.
+pub fn text_box_styled(ui: &mut Ui, theme: &Theme, rect: Rect, value: &mut String, style: &BoxStyle) -> Response {
     let id = ui.scope_id().with(("caixa", rect.min.x as i32, rect.min.y as i32));
     let focused = ui.memory(|m| m.has_focus(id));
     let hovered = ui.rect_contains_pointer(rect);
@@ -188,14 +202,15 @@ pub fn text_box(ui: &mut Ui, theme: &Theme, rect: Rect, value: &mut String, plac
         solid(theme, "BorderStrong")
     };
     ui.painter().rect(rect, CornerRadius::same(10), solid(theme, "SurfaceSunken"), Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    let inner = rect.shrink2(padding);
+    let inner = rect.shrink2(style.padding);
     let edit = egui::TextEdit::singleline(value)
         .id(id)
         .frame(egui::Frame::NONE)
-        .font(font(font_size, Weight::Regular))
+        .font(style.font.clone())
+        .password(style.password)
         .text_color(solid(theme, "Text"))
         .align(Align2::LEFT_CENTER)
-        .hint_text(egui::RichText::new(placeholder).color(solid(theme, "TextSubtle")).font(font(font_size, Weight::Regular)))
+        .hint_text(egui::RichText::new(style.placeholder).color(solid(theme, "TextSubtle")).font(style.font.clone()))
         .desired_width(inner.width());
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     child.add_sized(inner.size(), edit)

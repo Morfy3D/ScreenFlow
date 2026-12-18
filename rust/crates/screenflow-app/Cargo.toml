@@ -17,6 +17,7 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 screenflow-media = { path = "../screenflow-media" }
 screenflow-room = { path = "../screenflow-room" }
 screenflow-settings = { path = "../screenflow-settings" }
+screenflow-net = { path = "../screenflow-net" }
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
