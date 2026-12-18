@@ -132,6 +132,8 @@ pub struct Model {
     pub direct_chat: ChatView,
     /// O painel das figurinhas (fechado até o botão da caixa de escrever ou "Pacotes de figurinhas").
     pub stickers: crate::pages::stickers::StickerPanel,
+    /// A central de notificações do sininho.
+    pub notices: crate::pages::notices::NoticesPanel,
     /// A janela de Configurações (fechada até o botão da engrenagem).
     pub settings: crate::pages::settings::SettingsView,
 }

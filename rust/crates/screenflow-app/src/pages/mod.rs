@@ -1,6 +1,7 @@
 //! As telas que abrem no centro da moldura.
 
 pub mod home;
+pub mod notices;
 pub mod chat;
 pub mod settings;
 pub mod stickers;

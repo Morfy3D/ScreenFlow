@@ -31,6 +31,8 @@ enum Center {
     DirectProfile,
     /// O Início com o painel das figurinhas aberto (pelo item "Pacotes de figurinhas").
     Stickers,
+    /// O Início com a central de notificações do sininho aberta.
+    Notices,
 }
 
 /// Uma cena: o nome do arquivo, o modo, a cor do tema e o que muda nos dados de demonstração.
@@ -44,7 +46,7 @@ struct Scene {
     settings: Option<Nav>,
 }
 
-const SCENES: [Scene; 14] = [
+const SCENES: [Scene; 15] = [
     Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, center: Center::Home, settings: None },
     Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, center: Center::Home, settings: None },
     Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), center: Center::Home, settings: None },
@@ -59,6 +61,7 @@ const SCENES: [Scene; 14] = [
     Scene { name: "12-mensagens-diretas", mode: Mode::Dark, color: None, center: Center::Direct, settings: None },
     Scene { name: "13-mensagem-direta-pessoa", mode: Mode::Light, color: None, center: Center::DirectProfile, settings: None },
     Scene { name: "14-painel-de-figurinhas", mode: Mode::Dark, color: None, center: Center::Stickers, settings: None },
+    Scene { name: "15-notificacoes", mode: Mode::Dark, color: None, center: Center::Notices, settings: None },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
@@ -68,12 +71,14 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
     let folder = std::env::temp_dir().join(format!("ScreenFlow-capturas-figurinhas-{}", std::process::id()));
     let library = StickerLibrary::new(&folder);
     let reactions = demo_stickers::fill(&library);
+    let now = screenflow_room::net_time::NetTime::now().utc_ticks;
+    let notices = demo::notices(now);
     for scene in &SCENES {
         let ctx = egui::Context::default();
         let mut shell = Shell::new(&ctx, Theme::new(scene.mode, scene.color), icons.clone());
         let mut model = demo::model();
         match scene.center {
-            Center::Home | Center::Stickers => {}
+            Center::Home | Center::Stickers | Center::Notices => {}
             Center::Server => {
                 model.showing_direct = false;
                 model.voice = Some(demo::voice_dock());
@@ -123,6 +128,16 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
                     model.stickers.preview = heart.map(|s| (s.id, 0.0));
                 }
                 shell.overlay(ui, |ui, theme, gradients| crate::pages::stickers::show(ui, theme, gradients, &mut model.stickers, &library, &mut art));
+            }
+            if scene.center == Center::Notices
+                && let Some(bell) = shell.bell
+            {
+                if !model.notices.open {
+                    model.notices.toggle(ui.ctx(), bell);
+                }
+                // A hora fixa no UTC (a foto sai igual em qualquer fuso).
+                let clock = crate::pages::notices::Clock { now, to_local: &|t| t };
+                shell.overlay(ui, |ui, theme, _| crate::pages::notices::show(ui, theme, &mut model.notices, &notices, &clock));
             }
             if model.settings.open {
                 shell.overlay(ui, |ui, theme, gradients| crate::pages::settings::show(ui, theme, gradients, &mut images, &mut model.settings));

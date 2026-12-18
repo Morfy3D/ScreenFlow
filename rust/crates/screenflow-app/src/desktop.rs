@@ -8,9 +8,12 @@ use crate::theme::{Mode, Theme, tokens};
 use crate::demo;
 use crate::model::{ChatView, Message, Model};
 use crate::pages::settings::{self, Nav, SettingsAction};
+use crate::pages::notices::NoticeAction;
 use crate::pages::stickers::{self, StickerAction};
 use screenflow_media::sticker_library::StickerLibrary;
+use screenflow_room::notifications::{NotificationCenter, NotificationPersistence, NotificationStore};
 use screenflow_settings::settings::SettingsStore;
+use std::sync::Arc;
 use egui::{CursorIcon, Pos2, Rect, ResizeDirection, ViewportCommand};
 
 pub fn run() -> Result<(), String> {
@@ -38,6 +41,9 @@ struct Desktop {
     /// As figurinhas deste PC (a mesma pasta da versão em C#) e as já abertas para a tela.
     stickers: StickerLibrary,
     art: crate::sticker_art::ArtCache,
+    /// A central de notificações e o histórico dela (cifrado, o mesmo arquivo da versão em C#).
+    center: Arc<NotificationCenter>,
+    persistence: Option<NotificationPersistence>,
 }
 
 impl Desktop {
@@ -48,6 +54,9 @@ impl Desktop {
         let shell = Shell::new(&cc.egui_ctx, theme, crate::ui::fonts::system_icons());
         let mut model = demo::model();
         model.me.name = store.current.device_name.clone();
+        let mut store = store;
+        let center = Arc::new(NotificationCenter::default());
+        let persistence = open_history(&mut store, &center);
         let stickers = StickerLibrary::new(screenflow_settings::settings::data_directory().join("figurinhas"));
         Desktop {
             shell,
@@ -57,6 +66,8 @@ impl Desktop {
             machine: screenflow_settings::dotnet::machine_name(),
             stickers,
             art: Default::default(),
+            center,
+            persistence,
         }
     }
 
@@ -183,6 +194,11 @@ impl Desktop {
                         server.selected = server.id == id;
                     }
                 }
+                Action::Notifications => {
+                    if let Some(bell) = self.shell.bell {
+                        self.model.notices.toggle(ctx, bell);
+                    }
+                }
                 Action::OpenSettings => {
                     let machine = self.machine.clone();
                     let view = &mut self.model.settings;
@@ -234,6 +250,13 @@ fn push_local(chat: &mut ChatView, me: &crate::model::Me, text: String) {
 }
 
 impl eframe::App for Desktop {
+    /// Grava o que faltou do histórico das notificações ao fechar.
+    fn on_exit(&mut self) {
+        if let Some(persistence) = &mut self.persistence {
+            persistence.close();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         resize_borders(&ctx);
@@ -263,6 +286,30 @@ impl eframe::App for Desktop {
                 }
             }
         });
+        self.model.notifications_unread = self.center.unread_count().max(0) as u32;
+        if self.model.notices.open {
+            let records = self.center.snapshot();
+            let panel = &mut self.model.notices;
+            let clock = crate::pages::notices::Clock { now: screenflow_room::net_time::NetTime::now().utc_ticks, to_local: &screenflow_room::notifications::utc_to_local };
+            let actions = self.shell.overlay(ui, |ui, theme, _| crate::pages::notices::show(ui, theme, panel, &records, &clock));
+            for action in actions {
+                match action {
+                    NoticeAction::MarkAllRead => {
+                        self.center.mark_all_read();
+                    }
+                    NoticeAction::Clear => {
+                        self.center.clear(true);
+                    }
+                    NoticeAction::Remove(id) => {
+                        self.center.remove(&id);
+                    }
+                    // Abrir o destino (a conversa, o canal, o pedido) entra junto com o serviço da sala.
+                    NoticeAction::Open(id) => {
+                        self.center.mark_read(&id);
+                    }
+                }
+            }
+        }
         if self.model.stickers.open {
             let (panel, library, art) = (&mut self.model.stickers, &self.stickers, &mut self.art);
             let actions = self.shell.overlay(ui, |ui, theme, gradients| stickers::show(ui, theme, gradients, panel, library, art));
@@ -279,6 +326,28 @@ impl eframe::App for Desktop {
             }
         }
         self.handle(&ctx);
+    }
+}
+
+/// Abre o histórico das notificações (gera a chave na primeira vez, como a versão em C#). Sem ele, a central funciona só
+/// nesta sessão.
+fn open_history(store: &mut SettingsStore, center: &Arc<NotificationCenter>) -> Option<NotificationPersistence> {
+    if store.current.notification_history_key.as_ref().is_none_or(|k| k.len() != 32) {
+        let mut key = vec![0u8; 32];
+        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut key);
+        store.current.notification_history_key = Some(key);
+        if let Err(error) = store.save() {
+            screenflow_room::log::warn(&format!("A chave do histórico de notificações não foi guardada: {error}"));
+        }
+    }
+    let key = store.current.notification_history_key.clone()?;
+    let path = screenflow_settings::settings::data_directory().join(NotificationStore::FILE_NAME);
+    match NotificationStore::new(path, &key) {
+        Ok(history) => Some(NotificationPersistence::new(Arc::clone(center), history)),
+        Err(problem) => {
+            screenflow_room::log::warn(&format!("O histórico de notificações não abriu: {problem}"));
+            None
+        }
     }
 }
 

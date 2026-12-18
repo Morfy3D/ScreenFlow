@@ -52,6 +52,7 @@ pub fn model() -> Model {
         settings: Default::default(),
         direct_chat: ChatView::default(),
         stickers: Default::default(),
+        notices: Default::default(),
     }
 }
 
@@ -231,5 +232,31 @@ pub fn networks() -> Vec<screenflow_net::local_networks::LocalNetworkAddress> {
     vec![
         LocalNetworkAddress { adapter: "Tailscale".into(), address: Ipv4Addr::new(100, 101, 102, 103), kind: NetworkKind::Tailscale, is_up: true },
         LocalNetworkAddress { adapter: "Radmin VPN".into(), address: Ipv4Addr::new(26, 12, 34, 56), kind: NetworkKind::Radmin, is_up: true },
+    ]
+}
+
+/// Avisos de exemplo para a foto da central de notificações (`now`: agora em ticks UTC).
+pub fn notices(now: i64) -> Vec<screenflow_room::notifications::NotificationRecord> {
+    use screenflow_room::notifications::{NotificationKind, NotificationRecord};
+    const MINUTE: i64 = 60 * 10_000_000;
+    let record = |id: &str, kind: NotificationKind, title: &str, body: &str, minutes: i64, read: bool| NotificationRecord {
+        id: id.into(),
+        kind,
+        title: title.into(),
+        body: body.into(),
+        time: now - minutes * MINUTE,
+        read,
+        ..Default::default()
+    };
+    let mut control = record("controle:1", NotificationKind::REMOTE_CONTROL_REQUEST, "Carla-PC pediu para controlar este PC", "Clique para responder.", 0, false);
+    control.critical = true;
+    let mut direct = record("dm:ana", NotificationKind::DIRECT_MESSAGE, "Ana Lu", "Bora! Me chama quando abrir 🎮", 3, false);
+    direct.count = 2;
+    vec![
+        control,
+        direct,
+        record("mencao:1", NotificationKind::MENTION, "Bruno mencionou você em #geral", "o som tá saindo bem aqui, PC da Sala", 15, false),
+        record("ao-vivo:ana", NotificationKind::PERSON_LIVE, "Ana Lu está ao vivo", "Transmitindo tela, câmera e áudio na Noite de Jogos.", 42, true),
+        record("amigo:diego", NotificationKind::FRIEND_ACCEPTED, "Diego aceitou seu pedido de amizade", "", 180, true),
     ]
 }

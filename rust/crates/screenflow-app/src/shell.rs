@@ -47,6 +47,8 @@ pub struct Shell {
     pub actions: Vec<Action>,
     /// Onde ficou "Pacotes de figurinhas" no último quadro (o painel abre ao lado).
     pub sticker_item: Option<Rect>,
+    /// Onde ficou o sininho no último quadro (a central abre embaixo).
+    pub bell: Option<Rect>,
 }
 
 impl Shell {
@@ -54,7 +56,7 @@ impl Shell {
     pub fn new(ctx: &Context, theme: Theme, icons: Option<Vec<u8>>) -> Self {
         ctx.set_fonts(fonts::definitions(icons));
         ui::apply_style(ctx, &theme);
-        Shell { theme, gradients: Gradients::default(), logos: Logos::default(), actions: Vec::new(), sticker_item: None }
+        Shell { theme, gradients: Gradients::default(), logos: Logos::default(), actions: Vec::new(), sticker_item: None, bell: None }
     }
 
     /// Troca o tema (as texturas dos degradês são refeitas).
@@ -134,6 +136,7 @@ impl Shell {
         if widgets::icon_button(ui, theme, theme_button, glyph::THEME, 13.0, "Tema claro ou escuro").clicked() {
             self.actions.push(Action::ToggleTheme);
         }
+        self.bell = Some(bell);
         if widgets::icon_button(ui, theme, bell, glyph::BELL, 13.0, "Notificações").clicked() {
             self.actions.push(Action::Notifications);
         }

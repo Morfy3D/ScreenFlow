@@ -319,7 +319,8 @@ fn local_to_utc(local_ticks: i64) -> Option<i64> {
     Some(utc.clamp(0, MAX_TICKS))
 }
 
-fn utc_to_local(utc_ticks: i64) -> i64 {
+/// (Pública para a tela mostrar a hora dos avisos no fuso do computador.)
+pub fn utc_to_local(utc_ticks: i64) -> i64 {
     let naive = naive_of(utc_ticks);
     let offset = chrono::Local.offset_from_utc_datetime(&naive);
     (utc_ticks + offset.local_minus_utc() as i64 * TICKS_PER_SECOND).clamp(0, MAX_TICKS)
