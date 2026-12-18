@@ -1,7 +1,7 @@
 //! Uma conexão viva de quem assiste (o `ActiveConnection` do C#): threads de recepção UDP, remontagem, decodificação da
 //! tela e da câmera, o relógio (ping, estatísticas, NACK) e a leitura do canal de controle.
 
-use super::{lock, ConnectionState, Failure, Inner, ViewerEvent, ViewerStatistics};
+use super::{lock, mark_session_thread, ConnectionState, Failure, Inner, ViewerEvent, ViewerStatistics};
 use screenflow_ffmpeg::video::{DecodeOutcome, VideoDecoder};
 use screenflow_media::audio::{AudioProfile, MAX_MUSIC_KBPS, MAX_VOICE_KBPS};
 use screenflow_media::link::JitterEstimator;
@@ -189,7 +189,11 @@ impl Active {
 
     fn spawn(self: &Arc<Self>, name: &str, body: fn(&Arc<Self>)) -> std::thread::JoinHandle<()> {
         let me = self.clone();
-        std::thread::Builder::new().name(name.into()).spawn(move || body(&me)).expect("thread da conexão")
+        std::thread::Builder::new().name(name.into()).spawn(move || {
+            mark_session_thread();
+            body(&me)
+        })
+        .expect("thread da conexão")
     }
 
     pub(crate) fn run(self: &Arc<Self>, mut reader: Reader) -> Result<(), Failure> {
@@ -272,7 +276,10 @@ impl Active {
                 }
                 ControlMessage::BandwidthTestRequest(test) => {
                     let me = self.clone();
-                    std::thread::spawn(move || me.run_bandwidth_test(test));
+                    std::thread::spawn(move || {
+                        mark_session_thread();
+                        me.run_bandwidth_test(test)
+                    });
                 }
                 ControlMessage::RemoteState(remote) => self.inner.set_remote(Some(remote), None, None),
                 ControlMessage::MediaState(media) => self.inner.set_remote(None, Some(media), None),

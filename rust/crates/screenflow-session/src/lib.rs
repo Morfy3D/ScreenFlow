@@ -22,6 +22,21 @@ pub const DISPLAY_VERSION: &str = "1.8.5";
 
 static ORIGIN: OnceLock<Instant> = OnceLock::new();
 
+thread_local! {
+    /// Esta thread é de uma sessão: `stop` chamado daqui (de dentro de um aviso) não pode esperar as threads dela.
+    static SESSION_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marca a thread atual como de uma sessão.
+pub(crate) fn mark_session_thread() {
+    SESSION_THREAD.with(|flag| flag.set(true));
+}
+
+/// A thread atual é de uma sessão (então `stop` só avisa, sem esperar).
+pub(crate) fn on_session_thread() -> bool {
+    SESSION_THREAD.with(|flag| flag.get())
+}
+
 /// Relógio monotônico em milissegundos (o `Environment.TickCount64` do C#).
 pub fn tick_ms() -> i64 {
     ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as i64

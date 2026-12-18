@@ -9,7 +9,8 @@
 mod connection;
 
 use crate::media::{AudioPlayer, PlaybackBackend};
-use crate::{Signal, DISPLAY_VERSION};
+pub(crate) use crate::mark_session_thread;
+use crate::{on_session_thread, Signal, DISPLAY_VERSION};
 use connection::Active;
 use screenflow_control::event::RemoteInputEvent;
 use screenflow_control::gate::RemoteControlScope;
@@ -442,15 +443,22 @@ impl ViewerSession {
             return;
         }
         let inner = self.inner.clone();
-        *runner = Some(std::thread::Builder::new().name("ScreenFlow viewer".into()).spawn(move || run(inner)).expect("thread do viewer"));
+        *runner = Some(std::thread::Builder::new().name("ScreenFlow viewer".into()).spawn(move || {
+            mark_session_thread();
+            run(inner)
+        }).expect("thread do viewer"));
     }
 
-    /// Encerra: solta a leitura em andamento, espera as threads e fecha o som.
+    /// Encerra: solta a leitura em andamento, espera as threads e fecha o som. Chamado de dentro de um aviso da sessão
+    /// (que vem de uma thread dela), só avisa: as threads terminam sozinhas logo depois.
     pub fn stop(&self) {
         self.inner.cancelled.store(true, Ordering::SeqCst);
         self.inner.wake.set();
         if let Some(conn) = lock(&self.inner.current).clone() {
             conn.close_now();
+        }
+        if on_session_thread() {
+            return;
         }
         if let Some(runner) = lock(&self.runner).take() {
             let _ = runner.join();

@@ -22,10 +22,15 @@ const WIDTH: i32 = 320;
 const HEIGHT: i32 = 192;
 
 fn host(pin: Option<&str>, approve: bool, signer: Option<Arc<SpaceSigner>>) -> HostSession {
+    host_on(0, pin, approve, signer)
+}
+
+/// Um host na porta de controle dada (0: a que o sistema escolher).
+fn host_on(control_port: u16, pin: Option<&str>, approve: bool, signer: Option<Arc<SpaceSigner>>) -> HostSession {
     let mut options = HostOptions::new("PC de teste", LOCALHOST, screen_target(WIDTH, HEIGHT), vec![software_h264()]);
     options.broadcast_address = LOCALHOST;
     options.media_port = 0;
-    options.control_port = 0;
+    options.control_port = control_port;
     options.discovery_port = 0;
     options.pin = pin.map(str::to_string);
     options.approve_each_viewer = approve;
@@ -196,7 +201,21 @@ fn rust_viewer_watches_rust_host_and_follows_it_when_it_ends() {
     assert_eq!(v.session.state(), ConnectionState::Reconnecting);
     assert!(v.seen.lock().unwrap().states.iter().any(|(_, t)| t.contains("PC de teste encerrou a transmissão")), "{:?}", v.seen.lock().unwrap().states);
 
+    // O host começa outra transmissão (mesmo PC, mesma porta): quem assiste entra sozinho, sem pedir o PIN de novo e
+    // sem perguntar da chave (é a mesma, já fixada).
+    let frames_before = v.seen.lock().unwrap().frames;
+    let again = host_on(address.port(), Some("4321"), true, Some(signer.clone()));
+    again.set_approval_handler(Some(Arc::new(|_, answer| {
+        let _ = answer.send(true);
+    })));
+    wait_until("voltar sozinho", Duration::from_secs(20), || v.session.state() == ConnectionState::Connected && !v.session.waiting_for_host());
+    wait_until("o vídeo de novo", Duration::from_secs(20), || v.seen.lock().unwrap().frames >= frames_before + 5);
+    assert_eq!(v.pin_asks.lock().unwrap().len(), 1, "o PIN não foi pedido de novo");
+    assert_eq!(v.checks.lock().unwrap().len(), 1, "a mesma chave não pergunta nada");
+    assert_eq!(again.viewers().len(), 1);
+
     v.session.stop();
+    again.stop();
     assert_eq!(v.session.state(), ConnectionState::Closed);
     assert_eq!(v.seen.lock().unwrap().states.last().map(|s| s.1.as_str()), Some("Desconectado."));
 }

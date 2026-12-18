@@ -179,7 +179,10 @@ pub(crate) fn accept_loop(inner: &Arc<Inner>, listener: &TcpListener) {
             continue;
         };
         let inner = inner.clone();
-        let spawned = std::thread::Builder::new().name("ScreenFlow host: viewer".into()).spawn(move || handle_viewer(&inner, stream, remote, lease));
+        let spawned = std::thread::Builder::new().name("ScreenFlow host: viewer".into()).spawn(move || {
+            crate::mark_session_thread();
+            handle_viewer(&inner, stream, remote, lease)
+        });
         if let Err(error) = spawned {
             log::warn(&format!("Conexão de {} sem thread: {error}", remote.ip()));
         }
@@ -219,7 +222,8 @@ fn handle_viewer(inner: &Arc<Inner>, stream: TcpStream, remote: SocketAddr, leas
     {
         log::info(&format!("Conexão com {ip} encerrada: {}", describe(&error)));
     }
-    conn.close_after_pending();
+    // Ninguém mais lê esta conexão: fecha escoando a entrada, senão o Windows manda RST e a recusa se perde.
+    conn.close_after_pending_lingering();
 }
 
 fn epoch_ms() -> i64 {

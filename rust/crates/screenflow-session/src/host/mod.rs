@@ -806,8 +806,11 @@ impl HostSession {
             publish::wake_socket(&socket);
         }
         let threads: Vec<JoinHandle<()>> = lock(&self.threads).drain(..).collect();
-        for thread in threads {
-            let _ = thread.join();
+        // Chamado de dentro de um aviso (de uma thread da sessão): não espera, as threads terminam sozinhas.
+        if !crate::on_session_thread() {
+            for thread in threads {
+                let _ = thread.join();
+            }
         }
         lock(&inner.viewers).clear();
         if let Some(pacer) = lock(&inner.pacer).take() {
@@ -826,7 +829,13 @@ impl Drop for HostSession {
 }
 
 pub(crate) fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
-    std::thread::Builder::new().name(name.into()).spawn(body).expect("thread do host")
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            crate::mark_session_thread();
+            body()
+        })
+        .expect("thread do host")
 }
 
 pub(crate) fn bye(reason: &str, code: &str, resume_seconds: i32) -> ControlMessage {

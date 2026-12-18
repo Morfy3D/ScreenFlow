@@ -859,7 +859,8 @@ fn accept_loop(shared: &Arc<Shared>, listener: &TcpListener) {
                 conns.push(Arc::downgrade(&conn));
             }
             handle_connection(&shared, &conn, remote, lease);
-            conn.close_after_pending();
+            // Ninguém mais lê esta conexão: fecha escoando a entrada (senão o Windows manda RST e a recusa se perde).
+            conn.close_after_pending_lingering();
         });
         if let Err(error) = spawned {
             log::warn(&format!("Servidor: conexão de {} sem thread: {error}", remote.ip()));
@@ -1311,7 +1312,7 @@ fn handle_subscriber(
     relayed.lock().subscribers.retain(|s| s.id != subscriber.id);
     let was_streaming = subscriber.streaming.swap(false, Ordering::SeqCst);
     relayed.audience_changed();
-    subscriber.conn.close_after_pending();
+    subscriber.conn.close_after_pending_lingering();
     if was_streaming {
         log::info(&format!("Servidor: {} parou de assistir {}.", subscriber.name, relayed.host_name()));
     }

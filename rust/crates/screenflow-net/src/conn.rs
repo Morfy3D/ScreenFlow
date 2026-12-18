@@ -42,7 +42,8 @@ fn linger(stream: &mut TcpStream) {
 
 enum Outgoing {
     Frame(Vec<u8>),
-    Close,
+    /// Fecha depois do que está na fila; `linger`: escoa a entrada antes (só quando ninguém mais lê a conexão).
+    Close { linger: bool },
 }
 
 pub struct Conn {
@@ -68,8 +69,10 @@ impl Conn {
                             break;
                         }
                     }
-                    Outgoing::Close => {
-                        linger(&mut writer);
+                    Outgoing::Close { linger: drain } => {
+                        if drain {
+                            linger(&mut writer);
+                        }
                         break;
                     }
                 }
@@ -99,9 +102,19 @@ impl Conn {
 
     /// Fecha depois de mandar o que já está na fila.
     pub fn close_after_pending(&self) {
+        self.close_queued(false);
+    }
+
+    /// Fecha depois de mandar o que já está na fila, com calma: o fim (FIN) e o que a outra ponta ainda mandou escoado
+    /// (veja `linger`). Só quando nenhuma outra thread lê esta conexão: o escoamento consome a entrada.
+    pub fn close_after_pending_lingering(&self) {
+        self.close_queued(true);
+    }
+
+    fn close_queued(&self, linger: bool) {
         if let Some(queue) = self.queue.lock().unwrap().take() {
             // Fila cheia: fecha na hora (quem não lê não vai receber o resto).
-            if queue.try_send(Outgoing::Close).is_err() {
+            if queue.try_send(Outgoing::Close { linger }).is_err() {
                 self.close_now();
             }
         }
