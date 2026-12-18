@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 const MAX_ACTIVE_PEERS: usize = 2048;
 const MAX_PEERS_PER_ROOM: usize = 64;
@@ -480,6 +479,6 @@ mod tests {
             "[2001:db8::5]:47800".into(),
         ]);
         assert_eq!(candidates.len(), 2);
-        assert_eq!(clean_name("  PC\\n da sala  "), "PC da sala");
+        assert_eq!(clean_name("  PC\n da sala  "), "PC da sala");
     }
 }
