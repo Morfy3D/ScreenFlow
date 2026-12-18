@@ -1,6 +1,6 @@
 
 <div align="center">
-  <img src="./.github/assets/screenflow-banner.svg" alt="ScreenFlow — compartilhamento remoto de tela, áudio, chat e voz" width="100%" />
+  <img src="https://raw.githubusercontent.com/MorfyLabs/.github/main/assets/screenflow-v1.png" alt="ScreenFlow — compartilhamento remoto de tela, áudio, chat e voz" width="100%" />
 
   <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Conexão por Radmin VPN, Tailscale ou LAN e, desde a 1.8.1, uma rede privada nativa P2P experimental integrada ao ScreenFlow.</strong></p>
 
