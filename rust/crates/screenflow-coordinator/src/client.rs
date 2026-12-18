@@ -1,7 +1,7 @@
 //! Cliente reutilizável do Coordinator. O app deve fornecer o mesmo socket UDP que usará para a mídia P2P.
 
 use crate::protocol::{
-    read_plain, read_secure, udp_punch, udp_register, write_plain, write_secure, Candidate, ClientAuth, ClientHello,
+    read_plain, read_secure, udp_punch, udp_register, write_plain, write_secure, ClientAuth, ClientHello,
     ClientMessage, PeerRole, PeerSnapshot, ServerChallenge, ServerMessage, PROTOCOL_VERSION,
 };
 use screenflow_security::{b64, cipher::PacketCipher, key_exchange::KeyExchange, session};
@@ -249,7 +249,7 @@ mod tests {
         };
         assert_eq!(candidate_a.kind, CandidateKind::ServerReflexive);
 
-        let mut b = CoordinatorClient::connect(CoordinatorClientOptions {
+        let b = CoordinatorClient::connect(CoordinatorClientOptions {
             tcp_server: tcp_addr, token, peer_id: id_b, room_id: room,
             display_name: "Viewer".into(), role: PeerRole::Viewer, local_candidates: vec![],
         }).unwrap();
