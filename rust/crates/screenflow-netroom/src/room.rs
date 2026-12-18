@@ -172,6 +172,11 @@ pub struct RoomOptions {
     pub voice_output: Option<screenflow_session::stream_audio::OutputOpener>,
     /// Quem abre o microfone ao entrar na voz sem uma fonte dada.
     pub microphone: Option<MicrophoneOpener>,
+    /// (1.5.0) A porta dividida: com ela, a sala não abre porta própria e recebe só o que é dela.
+    pub hub: Option<Arc<crate::hub::RoomHub>>,
+    /// Um servidor por rede (o `IsSpace` da 1.8.5). A parte de servidor ainda não foi portada: por enquanto isto só diz
+    /// ao hub que esta sala não é a sala da rede (ela recebe só o lacrado com a etiqueta dela, nunca o resto).
+    pub space: bool,
 }
 
 impl RoomOptions {
@@ -188,6 +193,8 @@ impl RoomOptions {
             signing_key: None,
             voice_output: None,
             microphone: None,
+            hub: None,
+            space: false,
         }
     }
 }
@@ -226,12 +233,14 @@ struct State {
     control: chat_control::ChatControlState,
 }
 
-struct Inner {
+pub(crate) struct Inner {
     options: RoomOptions,
     state: Mutex<State>,
     keys: RoomKeyring,
     exchange: RoomKeyExchange,
     socket: Mutex<Option<Arc<UdpSocket>>>,
+    /// Presa à porta dividida (só com `options.hub`).
+    attached: AtomicBool,
     stop: AtomicBool,
     announce_soon: AtomicBool,
     presence_sequence: AtomicU32,
@@ -306,6 +315,7 @@ impl NetworkRoom {
                 keys: RoomKeyring::new(),
                 exchange: RoomKeyExchange::new(),
                 socket: Mutex::new(None),
+                attached: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
                 announce_soon: AtomicBool::new(false),
                 presence_sequence: AtomicU32::new(0),
@@ -326,6 +336,9 @@ impl NetworkRoom {
 
     /// A porta em que a sala está (a pedida, ou a que o sistema escolheu se a pedida era 0).
     pub fn port(&self) -> u16 {
+        if let Some(hub) = &self.inner.options.hub {
+            return hub.port();
+        }
         lock(&self.inner.socket).as_ref().and_then(|s| s.local_addr().ok()).map_or(self.inner.options.port, |a| a.port())
     }
 
@@ -335,11 +348,33 @@ impl NetworkRoom {
     }
 
     pub fn is_running(&self) -> bool {
-        lock(&self.inner.socket).is_some() && !self.inner.stop.load(Ordering::SeqCst)
+        let open = match &self.inner.options.hub {
+            Some(hub) => self.inner.attached.load(Ordering::SeqCst) && hub.is_running(),
+            None => lock(&self.inner.socket).is_some(),
+        };
+        open && !self.inner.stop.load(Ordering::SeqCst)
     }
 
     /// Abre a porta (exclusiva; ou compartilhada, quando outro programa já está nela) e começa a anunciar.
     pub fn start(&self) {
+        if let Some(hub) = &self.inner.options.hub {
+            // (1.5.0) Pela porta dividida: o hub já abriu a porta; esta sala só passa a receber o que é dela.
+            if self.inner.attached.load(Ordering::SeqCst) || self.inner.stopped() {
+                return;
+            }
+            if !hub.is_running() {
+                let text = hub.error().unwrap_or_else(|| format!("A porta {} (UDP) não abriu: a sala ficou desligada.", hub.port()));
+                *lock(&self.inner.error) = Some(text);
+                return;
+            }
+            hub.attach(&self.inner, self.inner.is_space());
+            self.inner.attached.store(true, Ordering::SeqCst);
+            let inner = self.inner.clone();
+            let ticker = std::thread::Builder::new().name("ScreenFlow sala da rede (tempo)".into()).spawn(move || inner.tick_loop());
+            lock(&self.inner.threads).extend(ticker.ok());
+            log::info(&format!("Sala da rede aberta na porta UDP {}.", hub.port()));
+            return;
+        }
         let port = self.inner.options.port;
         let socket = match bind(port, true) {
             Ok(socket) => socket,
@@ -384,6 +419,11 @@ impl NetworkRoom {
         let threads: Vec<JoinHandle<()>> = lock(&self.inner.threads).drain(..).collect();
         for thread in threads {
             let _ = thread.join();
+        }
+        if self.inner.attached.swap(false, Ordering::SeqCst)
+            && let Some(hub) = &self.inner.options.hub
+        {
+            hub.detach(&self.inner);
         }
         lock(&self.inner.socket).take();
         lock(&self.inner.voice).take();
@@ -734,7 +774,7 @@ impl Drop for NetworkRoom {
 }
 
 /// Abre a porta UDP da sala (exclusiva; ou compartilhada, quando outro programa já está nela).
-fn bind(port: u16, exclusive: bool) -> std::io::Result<UdpSocket> {
+pub(crate) fn bind(port: u16, exclusive: bool) -> std::io::Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_broadcast(true)?;
     let _ = socket.set_recv_buffer_size(1024 * 1024);
@@ -813,6 +853,29 @@ impl Inner {
 
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Um servidor por rede (ver `RoomOptions::space`).
+    fn is_space(&self) -> bool {
+        self.options.space
+    }
+
+    /// (1.5.0) Um datagrama desta sala, entregue pelo hub (na thread de recepção dele).
+    pub(crate) fn deliver(self: &Arc<Self>, data: &[u8], from: SocketAddr) {
+        if !self.stopped() && !data.is_empty() {
+            self.handle(data, from);
+        }
+    }
+
+    pub(crate) fn keys_match(&self, tag: &[u8], now: Instant) -> bool {
+        self.keys.matches(tag, now)
+    }
+
+    /// (1.7.0) Manda um pacote aberto para as mesmas redes e PCs que a presença (usado pelo anúncio de servidor público).
+    pub(crate) fn broadcast_open(&self, data: &[u8]) {
+        for target in self.presence_targets() {
+            self.transmit(data, target);
+        }
     }
 
     // ───────────────────────── Envio ─────────────────────────
@@ -952,6 +1015,12 @@ impl Inner {
     }
 
     fn transmit(&self, data: &[u8], target: SocketAddr) {
+        if let Some(hub) = &self.options.hub {
+            if self.attached.load(Ordering::SeqCst) {
+                hub.send(data, target);
+            }
+            return;
+        }
         let socket = lock(&self.socket).clone();
         if let Some(socket) = socket {
             let _ = socket.send_to(data, target);
