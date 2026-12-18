@@ -1249,6 +1249,7 @@ dependencies = [
  "screenflow-protocol",
  "screenflow-room",
  "screenflow-security",
+ "screenflow-server",
  "screenflow-session",
  "socket2",
  "uuid",

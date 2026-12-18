@@ -61,9 +61,7 @@ impl NetworkRoom {
                 None => return,
             }
         };
-        for target in targets {
-            self.inner.send(&data, target);
-        }
+        self.inner.send_to_many(&data, &targets);
     }
 
     /// A mensagem ainda está sendo entregue a alguém (dá para cancelar o envio).
@@ -100,11 +98,9 @@ impl NetworkRoom {
             };
             // O pacote pode se perder (UDP): repete mais algumas vezes.
             state.control.repeats.push_back((data.clone(), DELETE_REPEATS - 1, now_ms() + DELETE_REPEAT_MS));
-            (data, state.peers.all().map(|p| p.end_point).collect::<Vec<_>>())
+            (data, state.peers.all().map(|p| (p.id, p.end_point)).collect::<Vec<_>>())
         };
-        for target in targets {
-            self.inner.send(&data, target);
-        }
+        self.inner.send_to_many(&data, &targets);
         self.inner.emit(vec![RoomEvent::MessageDeleted(author, message_id)]);
         None
     }
@@ -139,11 +135,9 @@ impl NetworkRoom {
             let Some(data) = control::chat_control(self_id, &ChatControlMessage::Reaction { author, message_id, emoji, add, time, signature }) else {
                 return Some("Não deu para montar a reação.".into());
             };
-            (data, state.peers.all().map(|p| p.end_point).collect::<Vec<_>>())
+            (data, state.peers.all().map(|p| (p.id, p.end_point)).collect::<Vec<_>>())
         };
-        for target in targets {
-            self.inner.send(&data, target);
-        }
+        self.inner.send_to_many(&data, &targets);
         self.inner.emit(vec![RoomEvent::ReactionsChanged(author, message_id)]);
         None
     }
@@ -165,7 +159,7 @@ impl Inner {
         self.clock.elapsed().as_nanos() as i64
     }
 
-    pub(super) fn activity_packet(&self, state: &mut State, activity: ChatActivity, channel: Option<&str>) -> Option<(Vec<u8>, Vec<SocketAddr>)> {
+    pub(super) fn activity_packet(&self, state: &mut State, activity: ChatActivity, channel: Option<&str>) -> Option<(Vec<u8>, Vec<Dest>)> {
         let now = now_ms();
         // Ao parar, avisa no canal em que estava (o aviso antigo some sozinho se este se perder).
         let target = if activity == ChatActivity::None { state.control.typing_sender.last_channel().map(str::to_string) } else { channel.map(str::to_string) };
@@ -174,12 +168,12 @@ impl Inner {
         }
         let data = control::chat_control(self.self_id(), &ChatControlMessage::Typing { activity, channel: target.clone() })?;
         let default_text = channels::is_default_text(target.as_deref());
-        let targets = state.peers.all().filter(|p| default_text || p.presence.supports_channels()).map(|p| p.end_point).collect();
+        let targets = state.peers.all().filter(|p| default_text || p.presence.supports_channels()).map(|p| (p.id, p.end_point)).collect();
         Some((data, targets))
     }
 
     /// Mandou uma mensagem: o aviso de "digitando" acabou.
-    pub(super) fn stopped_typing(&self, state: &mut State) -> Option<(Vec<u8>, Vec<SocketAddr>)> {
+    pub(super) fn stopped_typing(&self, state: &mut State) -> Option<(Vec<u8>, Vec<Dest>)> {
         if state.control.typing_sender.last() == ChatActivity::None {
             return None;
         }
@@ -189,7 +183,7 @@ impl Inner {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn on_chat_control(
         &self, state: &mut State, sender: Uuid, body: &[u8], from: SocketAddr, now: i64, events: &mut Events,
-        sends: &mut Vec<(Vec<u8>, SocketAddr)>,
+        sends: &mut Sends,
     ) {
         let Some(peer) = state.peers.touch(sender, from, now).cloned() else { return };
         if !state.control.control_limit.try_take(sender, now) {
@@ -227,7 +221,7 @@ impl Inner {
             ChatControlMessage::Ping { reply: false, stamp } => {
                 // Devolve a mesma marca, só para quem perguntou (o limite de avisos por pessoa já segura quem abusar).
                 if let Some(data) = control::chat_control(self.self_id(), &ChatControlMessage::Ping { reply: true, stamp }) {
-                    sends.push((data, peer.end_point));
+                    sends.push((data, peer.id, peer.end_point));
                 }
             }
             ChatControlMessage::Ping { reply: true, stamp } => {
@@ -249,7 +243,7 @@ impl Inner {
     }
 
     /// A cada 100 ms: repete as exclusões, tira os avisos de "digitando" vencidos e, na voz, mede o ping.
-    pub(super) fn chat_control_tick(&self, state: &mut State, now: i64, events: &mut Events, sends: &mut Vec<(Vec<u8>, SocketAddr)>) {
+    pub(super) fn chat_control_tick(&self, state: &mut State, now: i64, events: &mut Events, sends: &mut Sends) {
         let due = state.control.repeats.len();
         for _ in 0..due {
             let Some((data, left, at)) = state.control.repeats.pop_front() else { break };
@@ -258,7 +252,7 @@ impl Inner {
                 continue;
             }
             for peer in state.peers.all() {
-                sends.push((data.clone(), peer.end_point));
+                sends.push((data.clone(), peer.id, peer.end_point));
             }
             if left > 1 {
                 state.control.repeats.push_back((data, left - 1, now + DELETE_REPEAT_MS));
@@ -271,12 +265,12 @@ impl Inner {
         if now >= state.control.next_ping {
             state.control.next_ping = now + PING_INTERVAL_MS;
             if state.in_voice {
-                let targets: Vec<SocketAddr> = state.peers.all().filter(|p| p.presence.in_any_voice()).map(|p| p.end_point).collect();
+                let targets: Vec<(Uuid, SocketAddr)> = state.peers.all().filter(|p| p.presence.in_any_voice()).map(|p| (p.id, p.end_point)).collect();
                 if !targets.is_empty()
                     && let Some(data) = control::chat_control(self.self_id(), &ChatControlMessage::Ping { reply: false, stamp: self.ping_stamp() })
                 {
-                    for target in targets {
-                        sends.push((data.clone(), target));
+                    for (id, target) in targets {
+                        sends.push((data.clone(), id, target));
                     }
                 }
             }

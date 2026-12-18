@@ -409,11 +409,11 @@ impl Inner {
                 return;
             }
             let channel = state.voice_channel.clone();
-            let listeners: Vec<SocketAddr> = state
+            let listeners: Vec<(Uuid, SocketAddr)> = state
                 .peers
                 .all()
                 .filter(|p| p.presence.in_voice_channel(Some(&channel)) && !p.presence.deafened())
-                .map(|p| p.end_point)
+                .map(|p| (p.id, p.end_point))
                 .collect();
             (channel, listeners)
         };
@@ -426,9 +426,7 @@ impl Inner {
             packet::voice(self.self_id(), sequence, level, current, previous)
         };
         let Some(data) = data else { return };
-        for target in listeners {
-            self.send(&data, target);
-        }
+        self.send_to_many(&data, &listeners);
     }
 
     /// Um quadro de voz de alguém. Só toca a voz de quem está no mesmo canal (uma versão antiga na "Geral" manda para

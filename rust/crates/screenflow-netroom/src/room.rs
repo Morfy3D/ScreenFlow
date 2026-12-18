@@ -28,9 +28,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 mod chat_control;
+mod server;
 mod voice;
 
+pub use server::{RoomServerState, RoomServerStatus};
 pub use voice::{MicrophoneOpener, SpeakerAllowed};
+
+/// Pacotes para pessoas: pelo servidor, vão com o id de cada uma; direto, para o endereço dela.
+type Sends = Vec<(Vec<u8>, Uuid, SocketAddr)>;
+
+/// Uma pessoa como destino: o id (pelo servidor) e o endereço (direto).
+type Dest = (Uuid, SocketAddr);
 
 /// A porta da sala (UDP), a mesma que o instalador libera no firewall.
 pub const DEFAULT_PORT: u16 = 47802;
@@ -132,6 +140,8 @@ pub enum RoomEvent {
     MessageDeleted(Uuid, u64),
     /// (1.7.0) Alguém reagiu a uma mensagem (autor e id).
     ReactionsChanged(Uuid, u64),
+    /// (1.4.1) O estado do servidor, o nome ou os canais dele mudaram.
+    ServerChanged,
 }
 
 /// Um pacote do chat privado que chegou, com quem mandou e a chave que ele anuncia nesta sala. Quem cifra, abre,
@@ -239,6 +249,8 @@ pub(crate) struct Inner {
     keys: RoomKeyring,
     exchange: RoomKeyExchange,
     socket: Mutex<Option<Arc<UdpSocket>>>,
+    /// (1.4.1) O servidor ScreenFlow em uso (nada: sala direta da rede). Nunca trava a sala com esta trava presa.
+    server: Mutex<Option<server::ServerLink>>,
     /// Presa à porta dividida (só com `options.hub`).
     attached: AtomicBool,
     stop: AtomicBool,
@@ -315,6 +327,7 @@ impl NetworkRoom {
                 keys: RoomKeyring::new(),
                 exchange: RoomKeyExchange::new(),
                 socket: Mutex::new(None),
+                server: Mutex::new(None),
                 attached: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
                 announce_soon: AtomicBool::new(false),
@@ -413,8 +426,12 @@ impl NetworkRoom {
             return;
         }
         let leave = packet::leave(self.self_id());
-        for target in self.inner.presence_targets() {
-            self.inner.send(&leave, target);
+        if let Some(server) = self.inner.server_end_point() {
+            self.inner.send_relay(&leave, None, server);
+        } else {
+            for target in self.inner.presence_targets() {
+                self.inner.send(&leave, target);
+            }
         }
         let threads: Vec<JoinHandle<()>> = lock(&self.inner.threads).drain(..).collect();
         for thread in threads {
@@ -460,8 +477,10 @@ impl NetworkRoom {
                 state.manual.push(target);
             }
         }
-        let presence = self.inner.presence_packet(true);
-        self.inner.send(&presence, target);
+        if self.inner.server_end_point().is_none() {
+            let presence = self.inner.presence_packet(true);
+            self.inner.send(&presence, target);
+        }
     }
 
     pub fn remove_manual_peer(&self, address: IpAddr) {
@@ -484,6 +503,9 @@ impl NetworkRoom {
 
     /// (1.4.1) Os endereços de quem está na sala direta: a transmissão também é anunciada direto para eles.
     pub fn peer_addresses(&self) -> Vec<IpAddr> {
+        if self.via_server() {
+            return Vec::new();
+        }
         let state = lock(&self.inner.state);
         let mut out: Vec<IpAddr> = Vec::new();
         for peer in state.peers.all() {
@@ -561,7 +583,7 @@ impl NetworkRoom {
         message.sticker = sticker;
         message.reply = reply.filter(|r| r.is_valid());
         let data = packet::chat(self_id, &message);
-        let targets: Vec<SocketAddr>;
+        let targets: Vec<(Uuid, SocketAddr)>;
         let stopped_typing;
         {
             let mut state = lock(&self.inner.state);
@@ -570,18 +592,14 @@ impl NetworkRoom {
             stopped_typing = self.inner.stopped_typing(&mut state);
             let peers: Vec<&RoomPeer> =
                 state.peers.all().filter(|p| message.in_default_channel() || p.presence.supports_channels()).collect();
-            targets = peers.iter().map(|p| p.end_point).collect();
+            targets = peers.iter().map(|p| (p.id, p.end_point)).collect();
             let ids: Vec<Uuid> = peers.iter().map(|p| p.id).collect();
             state.outbox.add(&message, data.clone(), ids, now);
         }
         if let Some((typing, typing_targets)) = stopped_typing {
-            for target in typing_targets {
-                self.inner.send(&typing, target);
-            }
+            self.inner.send_to_many(&typing, &typing_targets);
         }
-        for target in targets {
-            self.inner.send(&data, target);
-        }
+        self.inner.send_to_many(&data, &targets);
         self.inner.emit(vec![RoomEvent::MessageReceived(message.clone())]);
         Some(message)
     }
@@ -713,12 +731,12 @@ impl NetworkRoom {
             for (id, end_point, data) in packets {
                 let sealed = self.inner.keys.seal(&data, self_id).unwrap_or_else(|| data.clone());
                 state.rekeys.insert(id, (sealed, now + 20_000));
-                sends.push((data, end_point));
+                sends.push((data, id, end_point));
             }
         }
         let count = sends.len();
-        for (data, end_point) in sends {
-            self.inner.send(&data, end_point);
+        for (data, id, end_point) in sends {
+            self.inner.send_to(&data, id, end_point);
         }
         for id in exclude {
             self.set_blocked(*id, true);
@@ -748,11 +766,17 @@ impl NetworkRoom {
 
     /// O IP de onde a pessoa fala com esta sala (para baixar os arquivos dela direto).
     pub fn address_of(&self, peer: Uuid) -> Option<IpAddr> {
+        if self.via_server() {
+            return None;
+        }
         lock(&self.inner.state).peers.find(peer).map(|p| p.end_point.ip())
     }
 
     /// O nome de quem está na sala com este IP (para "Fulano está baixando"). Nada se ninguém.
     pub fn name_at(&self, address: IpAddr) -> Option<String> {
+        if self.via_server() {
+            return None;
+        }
         lock(&self.inner.state).peers.all().into_iter().find(|p| p.end_point.ip() == address).map(|p| p.presence.name.clone())
     }
 
@@ -762,7 +786,7 @@ impl NetworkRoom {
             return false;
         }
         let Some(target) = lock(&self.inner.state).peers.find(peer).map(|p| p.end_point) else { return false };
-        self.inner.send(data, target);
+        self.inner.send_to(data, peer, target);
         true
     }
 }
@@ -989,18 +1013,28 @@ impl Inner {
             // Quem ainda não recebeu a chave nova recebe de novo.
             let now = now_ms();
             state.rekeys.retain(|_, (_, until)| now <= *until);
-            let rekeys: Vec<(Vec<u8>, SocketAddr)> =
-                state.rekeys.iter().filter_map(|(id, (data, _))| state.peers.find(*id).map(|p| (data.clone(), p.end_point))).collect();
+            let rekeys: Sends =
+                state.rekeys.iter().filter_map(|(id, (data, _))| state.peers.find(*id).map(|p| (data.clone(), p.id, p.end_point))).collect();
             (data, roster, targets, rekeys)
         };
-        for target in targets {
-            self.send(&data, target);
-            if let Some(roster) = &roster {
-                self.send(roster, target);
+        if let Some((server, authorized)) = self.server_link() {
+            // Pelo servidor: um pacote para todo mundo (o servidor repassa), só depois de entrar.
+            if authorized {
+                self.send_relay(&data, None, server);
+                if let Some(roster) = &roster {
+                    self.send_relay(roster, None, server);
+                }
+            }
+        } else {
+            for target in targets {
+                self.send(&data, target);
+                if let Some(roster) = &roster {
+                    self.send(roster, target);
+                }
             }
         }
-        for (data, target) in rekeys {
-            self.transmit(&data, target);
+        for (data, id, target) in rekeys {
+            self.send_to(&data, id, target);
         }
     }
 
@@ -1048,19 +1082,20 @@ impl Inner {
                 let mut state = lock(&self.state);
                 for (peer, data) in state.outbox.due(now) {
                     if let Some(peer) = state.peers.find(peer) {
-                        sends.push((data, peer.end_point));
+                        sends.push((data, peer.id, peer.end_point));
                     }
                 }
                 let (asks, failed) = state.downloads.due(NetTime::from_unix_ms(now));
                 for ask in asks {
                     if let (Some(source), Some(data)) = (state.peers.find(ask.source), packet::blob_request(self.self_id(), &ask.id, &ask.missing)) {
-                        sends.push((data, source.end_point));
+                        sends.push((data, source.id, source.end_point));
                     }
                 }
                 for id in failed {
                     log::info(&format!("Sala da rede: ninguém mandou o arquivo {id}."));
                     events.push(RoomEvent::BlobFailed(id));
                 }
+                self.server_tick(now, &mut events);
                 self.chat_control_tick(&mut state, now, &mut events, &mut sends);
                 if now - last_expire >= 1000 {
                     last_expire = now;
@@ -1074,8 +1109,8 @@ impl Inner {
                     }
                 }
             }
-            for (data, target) in sends {
-                self.send(&data, target);
+            for (data, id, target) in sends {
+                self.send_to(&data, id, target);
             }
             self.finish(events);
         }
@@ -1086,7 +1121,8 @@ impl Inner {
         state.hosts.retain(|_, h| h.last_seen >= cutoff);
         let mut found: Vec<DiscoveredHost> = state.hosts.values().cloned().collect();
         let now = SystemTime::now();
-        for peer in state.peers.all() {
+        let direct = self.server_end_point().is_none();
+        for peer in state.peers.all().filter(|_| direct) {
             let presence = &peer.presence;
             if !presence.live() || presence.flags.has(PresenceFlags::VIA_SERVER) || presence.is_server() {
                 continue;
@@ -1119,10 +1155,21 @@ impl Inner {
     }
 
     fn handle(self: &Arc<Self>, data: &[u8], from: SocketAddr) {
+        let server = self.server_end_point();
+        // Pela sala do servidor, só vale o que vem do servidor (o resto é a sala direta da rede, que fica de lado).
+        if server.is_some_and(|server| server != from) {
+            return;
+        }
         if data[0] == b'{' {
             // Anúncio de transmissão (JSON), de qualquer versão.
-            let Some(announcement) = DiscoveryAnnouncement::parse(data) else { return };
-            if announcement.address == "0.0.0.0" {
+            let Some(mut announcement) = DiscoveryAnnouncement::parse(data) else { return };
+            if let Some(server) = server {
+                // As transmissões do servidor vêm sem endereço: o endereço é o do próprio servidor.
+                if announcement.stream.as_deref().is_none_or(str::is_empty) || announcement.address != "0.0.0.0" {
+                    return;
+                }
+                announcement.address = server.ip().to_string();
+            } else if announcement.address == "0.0.0.0" {
                 return;
             }
             let key = announcement.key();
@@ -1142,6 +1189,11 @@ impl Inner {
             return;
         }
         let now = now_ms();
+        if server.is_some() && self.is_server_packet(kind, sender) {
+            // Do próprio servidor (nunca lacrado: o servidor não tem a chave da sala privada).
+            self.on_server_packet(kind, sender, data, now);
+            return;
+        }
         if lock(&self.state).blocked.contains(&sender) {
             return;
         }
@@ -1167,7 +1219,7 @@ impl Inner {
         }
         let body = packet::body(data);
         let mut events = Events::default();
-        let mut sends: Vec<(Vec<u8>, SocketAddr)> = Vec::new();
+        let mut sends: Sends = Vec::new();
         {
             let mut state = lock(&self.state);
             if let Some(policy) = state.private {
@@ -1260,8 +1312,8 @@ impl Inner {
                 _ => {}
             }
         }
-        for (data, target) in sends {
-            self.send(&data, target);
+        for (data, id, target) in sends {
+            self.send_to(&data, id, target);
         }
         self.finish(events);
     }
@@ -1287,7 +1339,7 @@ impl Inner {
     #[allow(clippy::too_many_arguments)]
     fn on_presence(
         &self, state: &mut State, sender: Uuid, presence: RoomPresence, from: SocketAddr, now: i64, events: &mut Events,
-        sends: &mut Vec<(Vec<u8>, SocketAddr)>,
+        sends: &mut Sends,
     ) {
         // O servidor não é uma pessoa da sala.
         if presence.is_server() {
@@ -1298,16 +1350,17 @@ impl Inner {
         let previous = update.previous;
         if update.is_new {
             log::info(&format!("Sala da rede: {} ({}) apareceu.", presence.name, from.ip()));
-            sends.push((packet::presence(self.self_id(), &self.local_presence(state, false)), from));
-            // Acabou de abrir: pede as mensagens recentes para os primeiros que aparecerem.
-            if now - state.started < 45_000 && state.history_requests < 3 {
+            sends.push((packet::presence(self.self_id(), &self.local_presence(state, false)), sender, from));
+            // Acabou de abrir: pede as mensagens recentes para os primeiros que aparecerem (pelo servidor, o histórico
+            // vem do próprio servidor, que guarda o chat).
+            if self.server_end_point().is_none() && now - state.started < 45_000 && state.history_requests < 3 {
                 state.history_requests += 1;
                 state.history_asked.insert(sender, now);
-                sends.push((packet::history_request(self.self_id()), from));
+                sends.push((packet::history_request(self.self_id()), sender, from));
             }
             events.push(RoomEvent::PeerJoined(peer.clone()));
         } else if presence.flags.has(PresenceFlags::WANTS_REPLY) && state.reply_limit.try_take(sender, now) {
-            sends.push((packet::presence(self.self_id(), &self.local_presence(state, false)), from));
+            sends.push((packet::presence(self.self_id(), &self.local_presence(state, false)), sender, from));
         }
         let was_in_voice = previous.as_ref().is_some_and(|p| p.in_any_voice());
         if presence.in_any_voice() != was_in_voice {
@@ -1349,7 +1402,7 @@ impl Inner {
     #[allow(clippy::too_many_arguments)]
     fn on_chat(
         &self, state: &mut State, sender: Uuid, mut message: RoomChatMessage, from: SocketAddr, now: i64, events: &mut Events,
-        sends: &mut Vec<(Vec<u8>, SocketAddr)>,
+        sends: &mut Sends,
     ) {
         if message.history {
             // Só aceita histórico de quem foi perguntado agora há pouco.
@@ -1357,7 +1410,7 @@ impl Inner {
                 return;
             }
         } else {
-            sends.push((packet::chat_ack(self.self_id(), message.author_id, message.message_id), from));
+            sends.push((packet::chat_ack(self.self_id(), message.author_id, message.message_id), sender, from));
             if state.history.contains(message.author_id, message.message_id) {
                 return;
             }
@@ -1396,7 +1449,11 @@ impl Inner {
     }
 
     /// Quem acabou de abrir pede as mensagens recentes (de todos os canais; só do "geral" para as versões antigas).
-    fn on_history_request(&self, state: &mut State, sender: Uuid, from: SocketAddr, now: i64, sends: &mut Vec<(Vec<u8>, SocketAddr)>) {
+    fn on_history_request(&self, state: &mut State, sender: Uuid, from: SocketAddr, now: i64, sends: &mut Sends) {
+        // Pelo servidor, quem guarda e manda o histórico é o servidor.
+        if self.server_end_point().is_some() {
+            return;
+        }
         let Some(channels) = state.peers.find(sender).map(|p| p.presence.supports_channels()) else { return };
         if !state.history_limit.try_take(sender, now) {
             return;
@@ -1406,7 +1463,7 @@ impl Inner {
         for message in &matching[matching.len().saturating_sub(take)..] {
             let mut copy = (*message).clone();
             copy.history = true;
-            sends.push((packet::chat(self.self_id(), &copy), from));
+            sends.push((packet::chat(self.self_id(), &copy), sender, from));
         }
     }
 
@@ -1484,7 +1541,7 @@ impl Inner {
                     break;
                 }
                 if let Some(data) = packet::blob_chunk(inner.self_id(), &upload.hash, &upload.data, *index) {
-                    inner.send(&data, upload.to);
+                    inner.send_to(&data, upload.sender, upload.to);
                 }
                 if i % 24 == 23 {
                     std::thread::sleep(Duration::from_millis(2));
