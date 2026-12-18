@@ -5,6 +5,7 @@
 //!
 //! Fora do Windows só o [`plan`] existe.
 
+pub mod camera_format;
 pub mod names;
 pub mod plan;
 
@@ -26,3 +27,5 @@ pub mod discovery;
 pub mod multi;
 #[cfg(windows)]
 pub mod screen;
+#[cfg(windows)]
+pub mod camera;

@@ -1396,7 +1396,9 @@ dependencies = [
  "screenflow-room",
  "screenflow-session",
  "windows",
+ "windows-collections",
  "windows-core",
+ "windows-future",
 ]
 
 [[package]]

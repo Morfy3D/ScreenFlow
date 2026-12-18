@@ -211,3 +211,21 @@ fn smoke_test_of_the_screen_capture_and_the_lists() {
     let outcome = receiver.recv_timeout(Duration::from_secs(15)).expect("a captura da tela travou");
     eprintln!("captura da tela: {outcome:?}");
 }
+
+#[test]
+fn smoke_test_of_the_camera_list_and_a_missing_camera() {
+    use screenflow_wincapture::camera::{CameraCapture, cameras};
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let list = cameras();
+        let gpu = gpu(false);
+        let missing = CameraCapture::new(gpu, "câmera que não existe", 1280, 720, 30).map(|_| ());
+        let _ = sender.send((list, missing));
+    });
+    let (list, missing) = receiver.recv_timeout(Duration::from_secs(20)).expect("a câmera travou");
+    eprintln!("câmeras: {list:?}");
+    eprintln!("câmera que não existe: {missing:?}");
+    assert!(missing.is_err(), "abriu uma câmera que não existe");
+}

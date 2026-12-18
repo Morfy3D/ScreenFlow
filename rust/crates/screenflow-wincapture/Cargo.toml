@@ -15,8 +15,15 @@ screenflow-ffmpeg = { path = "../screenflow-ffmpeg" }
 screenflow-protocol = { path = "../screenflow-protocol" }
 screenflow-session = { path = "../screenflow-session" }
 windows = { version = "0.62", features = [
+    "Devices_Enumeration",
     "Foundation",
+    "Foundation_Collections",
     "Graphics",
+    "Graphics_Imaging",
+    "Media",
+    "Media_Capture",
+    "Media_Capture_Frames",
+    "Media_MediaProperties",
     "Graphics_Capture",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
@@ -33,4 +40,6 @@ windows = { version = "0.62", features = [
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-collections = "0.3"
 windows-core = "0.62"
+windows-future = "0.3"

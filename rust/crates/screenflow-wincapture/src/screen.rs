@@ -1,6 +1,7 @@
 //! A captura da tela para a sessão de quem transmite: abre a captura certa (o [`crate::plan`]) na placa do monitor,
 //! converte para NV12 no tamanho do vídeo e entrega ao encoder (o pedaço do `PipelineLoop` da 1.8.5 que fala com a GPU).
 
+use crate::camera::CameraCapture;
 use crate::convert::{self, GpuColorConverter, Nv12Staging};
 use crate::dxgi::DxgiDuplicationCapture;
 use crate::gpu::GpuDevice;
@@ -12,7 +13,7 @@ use crate::discovery;
 use screenflow_ffmpeg::video::{EncodedPacket, VideoEncoder};
 use screenflow_media::display::{CaptureTarget, DisplayMonitor};
 use screenflow_media::layout::CaptureArea;
-use screenflow_session::media::CaptureSource;
+use screenflow_session::media::{CameraOverlay, CaptureSource};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,8 +27,9 @@ struct Opener<'a> {
 impl CaptureOpener for Opener<'_> {
     type Capture = Box<dyn GpuCapture>;
 
-    fn open_camera(&self, _target: &CaptureTarget) -> Result<Self::Capture, String> {
-        Err("A câmera ainda não está na versão em Rust.".into())
+    fn open_camera(&self, target: &CaptureTarget) -> Result<Self::Capture, String> {
+        let fps = if target.refresh_rate_hz > 0 { target.refresh_rate_hz } else { self.fps };
+        Ok(Box::new(CameraCapture::new(self.gpu.clone(), &target.id, target.width, target.height, fps)?))
     }
 
     fn open_all_monitors(&self) -> Result<Self::Capture, String> {
@@ -65,6 +67,13 @@ impl ScreenCapture {
     pub fn open(target: &CaptureTarget, monitor: Option<&DisplayMonitor>, fps: i32, area: &CaptureArea) -> Result<Self, String> {
         let gpu = Arc::new(GpuDevice::create(monitor.map(|m| m.device_name.as_str()))?);
         Self::open_on(gpu, target, monitor, fps, area)
+    }
+
+    /// A câmera junto com a tela (a segunda faixa de vídeo), na placa do monitor da transmissão.
+    pub fn open_camera(camera: &CameraOverlay, monitor: Option<&DisplayMonitor>, fps: i32) -> Result<Self, String> {
+        let gpu = Arc::new(GpuDevice::create(monitor.map(|m| m.device_name.as_str()))?);
+        let capture = CameraCapture::new(gpu.clone(), &camera.device_id, camera.width, camera.height, fps)?;
+        Ok(Self { gpu, capture: Box::new(capture), converter: None, staging: None })
     }
 
     /// Abre a captura num device já criado.
