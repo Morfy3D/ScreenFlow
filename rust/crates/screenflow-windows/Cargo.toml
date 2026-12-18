@@ -1,0 +1,17 @@
+[package]
+name = "screenflow-windows"
+description = "O Windows por trás da transmissão e de quem assiste: junta a captura da tela, o som e as saídas de som (o que a versão em C# fazia em HostSession/ViewerSession com ScreenFlow.Infrastructure) e o modo de desempenho"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+screenflow-room = { path = "../screenflow-room" }
+
+[target.'cfg(windows)'.dependencies]
+screenflow-media = { path = "../screenflow-media" }
+screenflow-session = { path = "../screenflow-session" }
+screenflow-winaudio = { path = "../screenflow-winaudio" }
+screenflow-wincapture = { path = "../screenflow-wincapture" }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media", "Win32_System_Threading"] }
+
