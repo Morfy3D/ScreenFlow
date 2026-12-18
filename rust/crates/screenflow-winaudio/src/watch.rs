@@ -8,7 +8,7 @@ use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl};
 use windows::Win32::Media::Audio::{
     AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
-    eMultimedia, eRender,
+    eCapture, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::core::{PCWSTR, implement};
@@ -55,15 +55,26 @@ impl IMMNotificationClient_Impl for OutputClient_Impl {
     }
 }
 
-/// Avisa quando a saída padrão de som (multimídia) muda, enquanto existir. Sem conseguir registrar, não avisa nada.
+/// Avisa quando a saída (ou o microfone) padrão de som (multimídia) muda, enquanto existir. Sem conseguir registrar, não
+/// avisa nada.
 pub struct OutputWatcher {
     registered: Option<(Shared<IMMDeviceEnumerator>, Shared<IMMNotificationClient>)>,
 }
 
 impl OutputWatcher {
+    /// A saída padrão.
     pub fn new(changed: Box<dyn Fn() + Send + Sync>) -> Self {
+        Self::watch(eRender, changed)
+    }
+
+    /// O microfone padrão (o `DeviceWatcher(DataFlow.Capture, …)` do `MicrophoneInput`).
+    pub fn input(changed: Box<dyn Fn() + Send + Sync>) -> Self {
+        Self::watch(eCapture, changed)
+    }
+
+    fn watch(flow: EDataFlow, changed: Box<dyn Fn() + Send + Sync>) -> Self {
         com::ensure();
-        let client: IMMNotificationClient = OutputClient { flow: eRender, last_default: Mutex::new(None), changed }.into();
+        let client: IMMNotificationClient = OutputClient { flow, last_default: Mutex::new(None), changed }.into();
         // SAFETY: chamadas COM com objetos válidos; o registro é desfeito no Drop.
         let registered = unsafe {
             CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)

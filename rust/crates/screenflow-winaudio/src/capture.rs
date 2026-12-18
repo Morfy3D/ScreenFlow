@@ -1,6 +1,7 @@
 //! As capturas de som do PC: o loopback normal da saída padrão com buffer curto (o `LowLatencyLoopbackCapture` da 1.8.5,
 //! um `WasapiCapture` do NAudio com 30 ms e leitura a cada metade do buffer) e o loopback de processo (o
-//! `ProcessLoopbackCapture`: "tudo menos este processo e os filhos" ou "só ele e os filhos", com o evento do WASAPI).
+//! `ProcessLoopbackCapture`: "tudo menos este processo e os filhos" ou "só ele e os filhos", com o evento do WASAPI) e
+//! o microfone (o `WasapiCapture(device, true, 20)` do `MicrophoneInput`).
 
 use crate::com::{self, Shared};
 use screenflow_session::system_audio::{PcmCapture, PcmFormat, PcmSink, StoppedSink};
@@ -13,14 +14,14 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eMultimedia, eRender,
+    WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eCapture, eConsole, eMultimedia, eRender,
 };
 use windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
 use windows::Win32::Media::Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
-use windows::core::{HRESULT, IUnknown, Interface, Ref, implement};
+use windows::core::{HRESULT, HSTRING, IUnknown, Interface, Ref, implement};
 
 /// 100 ns por milissegundo (o `ReftimesPerMillisec` do NAudio).
 const REFTIMES_PER_MS: i64 = 10_000;
@@ -30,6 +31,8 @@ const LOOPBACK_BUFFER_MS: i64 = 30;
 const PROCESS_BUFFER: i64 = 5_000_000;
 /// Espera pelo evento do WASAPI no loopback de processo; cobre o caso de ele não vir.
 const EVENT_WAIT_MS: u32 = 20;
+/// O microfone: 20 ms de buffer com o evento do WASAPI.
+const MICROPHONE_BUFFER_MS: i64 = 20;
 /// O Windows tem até isso para responder à ativação do loopback de processo.
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -67,8 +70,8 @@ impl Drop for Event {
 enum Pace {
     /// Dorme (o `WasapiCapture` do NAudio sem evento: metade da duração real do buffer).
     Sleep(Duration),
-    /// O evento do WASAPI, com tempo limite.
-    Event(Arc<Shared<Event>>),
+    /// O evento do WASAPI, com tempo limite em milissegundos.
+    Event(Arc<Shared<Event>>, u32),
 }
 
 /// Uma captura aberta e ainda parada.
@@ -120,6 +123,44 @@ impl WasapiCapture {
         Self::process(process_id, MODE_INCLUDE_TREE)
     }
 
+    /// O microfone `device_id` (se não existir mais, ou sem um escolhido: o padrão do Windows para comunicação geral,
+    /// o `Role.Console` da 1.8.5), no formato da mistura dele. Devolve também o nome do microfone.
+    pub fn microphone(device_id: Option<&str>) -> Result<(Self, String), String> {
+        com::ensure();
+        // SAFETY: chamadas COM com objetos válidos; o formato devolvido pelo GetMixFormat é liberado com CoTaskMemFree
+        // depois do Initialize, que o copia.
+        unsafe {
+            let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(text)?;
+            let chosen = device_id.and_then(|id| match enumerator.GetDevice(&HSTRING::from(id)) {
+                Ok(device) => Some(device),
+                Err(error) => {
+                    screenflow_room::log::info(&format!("O microfone escolhido não está disponível ({}); usando o padrão do Windows.", text(error)));
+                    None
+                }
+            });
+            let device = match chosen {
+                Some(device) => device,
+                None => enumerator.GetDefaultAudioEndpoint(eCapture, eConsole).map_err(text)?,
+            };
+            let name = crate::devices::friendly_name(&device).unwrap_or_else(|_| "Microfone".into());
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(text)?;
+            let mix = client.GetMixFormat().map_err(text)?;
+            let format = describe(mix);
+            let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            let initialized = client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, REFTIMES_PER_MS * MICROPHONE_BUFFER_MS, 0, mix, None);
+            CoTaskMemFree(Some(mix as *const _));
+            initialized.map_err(text)?;
+            // Como o NAudio com evento: espera até 3 vezes a duração real do buffer.
+            let frames = client.GetBufferSize().map_err(text)?;
+            let actual = 10_000_000i64 * frames as i64 / format.sample_rate.max(1) as i64;
+            let wait = (3 * actual / REFTIMES_PER_MS).max(1) as u32;
+            let event = Arc::new(Shared(Event::new()?));
+            client.SetEventHandle(event.0.0).map_err(text)?;
+            let capture: IAudioCaptureClient = client.GetService().map_err(text)?;
+            Ok((Self::new(client, capture, format, Pace::Event(event.clone(), wait), Some(event), "ScreenFlow microfone"), name))
+        }
+    }
+
     fn process(process_id: u32, mode: i32) -> Result<Self, String> {
         com::ensure();
         let client = activate_process_loopback(process_id, mode)?;
@@ -139,7 +180,7 @@ impl WasapiCapture {
             client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, PROCESS_BUFFER, 0, &format, None).map_err(text)?;
             client.SetEventHandle(event.0.0).map_err(text)?;
             let capture: IAudioCaptureClient = client.GetService().map_err(text)?;
-            Ok(Self::new(client, capture, PROCESS_FORMAT, Pace::Event(event.clone()), Some(event), "ScreenFlow som do PC"))
+            Ok(Self::new(client, capture, PROCESS_FORMAT, Pace::Event(event.clone(), EVENT_WAIT_MS), Some(event), "ScreenFlow som do PC"))
         }
     }
 
@@ -293,8 +334,8 @@ fn run(client: &IAudioClient, capture: &IAudioCaptureClient, pace: &Pace, block_
         match pace {
             Pace::Sleep(duration) => std::thread::sleep(*duration),
             // SAFETY: o evento vive enquanto a captura existir (o Arc está aqui).
-            Pace::Event(event) => {
-                let _ = unsafe { WaitForSingleObject(event.0.0, EVENT_WAIT_MS) } == WAIT_OBJECT_0;
+            Pace::Event(event, wait) => {
+                let _ = unsafe { WaitForSingleObject(event.0.0, *wait) } == WAIT_OBJECT_0;
             }
         }
         if stop.load(Ordering::SeqCst) {

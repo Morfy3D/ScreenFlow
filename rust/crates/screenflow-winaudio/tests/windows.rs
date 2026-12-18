@@ -85,3 +85,15 @@ fn device_lists_and_a_smoke_test_of_the_output() {
     let outcome = receiver.recv_timeout(Duration::from_secs(10)).expect("a saída de som travou");
     eprintln!("saída de som: {outcome:?}");
 }
+
+#[test]
+fn smoke_test_of_the_microphone_and_its_watcher() {
+    // Sem microfone o Windows recusa (o CI não tem): basta não travar; um id que não existe cai no padrão.
+    smoke("microfone padrão", || WasapiCapture::microphone(None).map(|(capture, name)| {
+        eprintln!("microfone: {name}");
+        capture
+    }));
+    smoke("microfone que não existe", || WasapiCapture::microphone(Some("microfone que não existe")).map(|(capture, _)| capture));
+    let watcher = OutputWatcher::input(Box::new(|| {}));
+    assert!(watcher.registered(), "o aviso de troca do microfone padrão não registrou");
+}

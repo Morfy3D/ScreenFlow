@@ -6,6 +6,7 @@ use crate::watch::{OutputWatcher, VolumeMonitor};
 use crate::{processes, sessions};
 use screenflow_media::app_audio::ProcessEntry;
 use screenflow_session::app_mixer::{AppAudioMixer, MixerPlatform};
+use screenflow_session::microphone::MicPlatform;
 use screenflow_session::system_audio::{AudioPlatform, CaptureRequest, PcmCapture};
 use std::any::Any;
 use std::collections::HashMap;
@@ -68,5 +69,20 @@ impl AudioPlatform for WindowsAudio {
 
     fn watch_volume(&self, changed: Box<dyn Fn(f32, bool) + Send + Sync>) -> Result<Box<dyn Any + Send>, String> {
         Ok(Box::new(VolumeMonitor::new(changed)?))
+    }
+}
+
+/// Os microfones do Windows, para a voz.
+#[derive(Default)]
+pub struct WindowsMicrophones;
+
+impl MicPlatform for WindowsMicrophones {
+    fn open(&self, device_id: Option<&str>) -> Result<(Box<dyn PcmCapture>, String), String> {
+        let (capture, name) = WasapiCapture::microphone(device_id)?;
+        Ok((Box::new(capture), name))
+    }
+
+    fn watch_default_input(&self, changed: Box<dyn Fn() + Send + Sync>) -> Box<dyn Any + Send> {
+        Box::new(OutputWatcher::input(changed))
     }
 }

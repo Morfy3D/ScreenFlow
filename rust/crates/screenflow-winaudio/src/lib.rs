@@ -1,6 +1,6 @@
 //! O som do Windows (WASAPI) por trás do som do PC de quem transmite: as partes do NAudio 2.2.1 e as classes da versão em
 //! C# 1.8.5 que falam com o sistema (`ProcessLoopbackCapture`, o `LowLatencyLoopbackCapture`, `AudioSessions`,
-//! `ProcessTable`, `DeviceWatcher` e `SystemVolumeMonitor`). A lógica (qual captura abrir, a mistura por app, a conversão,
+//! `ProcessTable`, `DeviceWatcher`, `SystemVolumeMonitor` e o lado do sistema do `MicrophoneInput`). A lógica (qual captura abrir, a mistura por app, a conversão,
 //! o Opus, os reinícios) fica em `screenflow-session` e foi testada sem o Windows; aqui ficam só as chamadas ao sistema,
 //! com os mesmos parâmetros da versão em C#.
 //!
@@ -28,6 +28,6 @@ pub mod sessions;
 pub mod watch;
 
 #[cfg(windows)]
-pub use platform::{WindowsAudio, WindowsProcesses};
+pub use platform::{WindowsAudio, WindowsMicrophones, WindowsProcesses};
 #[cfg(windows)]
 pub use render::WindowsSpeakers;
