@@ -115,6 +115,20 @@ pub enum RoomEvent {
     BlobReceived(String, Vec<u8>),
     /// Ninguém mandou o arquivo.
     BlobFailed(String),
+    /// (1.5.0) Chegou uma mensagem privada (ou a confirmação de uma) para este PC, de alguém que está na sala e
+    /// anuncia a chave do chat privado.
+    DirectReceived(RoomDirectPacket),
+}
+
+/// Um pacote do chat privado que chegou, com quem mandou e a chave que ele anuncia nesta sala. Quem cifra, abre,
+/// guarda e confirma é o chat privado (`screenflow_room::direct_chat`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomDirectPacket {
+    pub kind: RoomPacketType,
+    pub sender: Uuid,
+    pub sender_name: String,
+    pub identity_key: String,
+    pub body: Vec<u8>,
 }
 
 pub type RoomEventSink = Arc<dyn Fn(RoomEvent) + Send + Sync>;
@@ -167,6 +181,7 @@ struct State {
     reply_limit: RateLimiter<Uuid>,
     history_limit: RateLimiter<Uuid>,
     blob_limit: RateLimiter<Uuid>,
+    direct_limit: RateLimiter<Uuid>,
     downloads: RoomBlobDownloads,
     uploading: HashSet<(Uuid, String)>,
     blob_tried: HashMap<String, i64>,
@@ -231,6 +246,7 @@ impl NetworkRoom {
             reply_limit: RateLimiter::new(2, 0.5),
             history_limit: RateLimiter::new(1, 0.1),
             blob_limit: RateLimiter::new(12, 4.0),
+            direct_limit: RateLimiter::new(24, 8.0),
             downloads: RoomBlobDownloads::new(),
             uploading: HashSet::new(),
             blob_tried: HashMap::new(),
@@ -648,6 +664,35 @@ impl NetworkRoom {
     pub fn fetch_blob(&self, blob: &RoomBlobRef, sources: &[Uuid]) {
         let mut state = lock(&self.inner.state);
         self.inner.fetch_blob_locked(&mut state, blob, sources);
+    }
+}
+
+// ───────────────────────── Chat privado (NetworkRoom.Direct.cs) ─────────────────────────
+
+impl NetworkRoom {
+    /// A chave do chat privado que a pessoa anuncia nesta sala (nada: não está aqui, ou está numa versão antiga).
+    pub fn identity_key_of(&self, peer: Uuid) -> Option<String> {
+        lock(&self.inner.state).peers.find(peer).and_then(|p| p.presence.identity_key.clone())
+    }
+
+    /// O IP de onde a pessoa fala com esta sala (para baixar os arquivos dela direto).
+    pub fn address_of(&self, peer: Uuid) -> Option<IpAddr> {
+        lock(&self.inner.state).peers.find(peer).map(|p| p.end_point.ip())
+    }
+
+    /// O nome de quem está na sala com este IP (para "Fulano está baixando"). Nada se ninguém.
+    pub fn name_at(&self, address: IpAddr) -> Option<String> {
+        lock(&self.inner.state).peers.all().into_iter().find(|p| p.end_point.ip() == address).map(|p| p.presence.name.clone())
+    }
+
+    /// Manda um pacote do chat privado para a pessoa. `false` se ela não está nesta sala.
+    pub fn send_direct(&self, peer: Uuid, data: &[u8]) -> bool {
+        if !self.is_running() {
+            return false;
+        }
+        let Some(target) = lock(&self.inner.state).peers.find(peer).map(|p| p.end_point) else { return false };
+        self.inner.send(data, target);
+        true
     }
 }
 
@@ -1097,7 +1142,20 @@ impl Inner {
                         }
                     }
                 }
-                // Servidor, servidores por rede, comandos do chat e chat privado: ainda não portados.
+                // (1.5.0) Chat privado: em qualquer sala (o conteúdo já vem cifrado só para este PC).
+                RoomPacketType::Direct | RoomPacketType::DirectAck => {
+                    // Só de quem já está na sala (com a presença) e anuncia a chave: é com ela que a mensagem abre.
+                    if let Some(peer) = state.peers.find(sender)
+                        && let Some(key) = peer.presence.identity_key.clone()
+                        && screenflow_room::direct::read_recipient(body) == Some(self.self_id())
+                    {
+                        let sender_name = peer.presence.name.clone();
+                        if state.direct_limit.try_take(sender, now) {
+                            events.push(RoomEvent::DirectReceived(RoomDirectPacket { kind, sender, sender_name, identity_key: key, body: body.to_vec() }));
+                        }
+                    }
+                }
+                // Servidor, servidores por rede e comandos do chat: ainda não portados.
                 _ => {}
             }
         }

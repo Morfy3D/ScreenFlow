@@ -244,3 +244,57 @@ fn live_message_belongs_to_whoever_sent_it() {
     }
     assert!(acked);
 }
+
+// Chaves públicas P-256 no formato da presença (0x04 + X + Y; a sala não confere a curva, só o formato).
+const ANA_KEY: &str = "BBERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERE=";
+const BIA_KEY: &str = "BCIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=";
+
+#[test]
+fn direct_packets_reach_only_their_recipient_from_someone_with_a_key() {
+    let ana = Room::open("Ana", |o| o.identity_key = Some(ANA_KEY.into()));
+    let bia = Room::open("Bia", |o| o.identity_key = Some(BIA_KEY.into()));
+    let caio = Room::open("Caio", |_| {});
+    ana.link(&bia);
+    caio.link(&bia);
+    wait_until("se verem", Duration::from_secs(5), || ana.sees(&bia) && bia.sees(&ana) && bia.sees(&caio) && caio.sees(&bia));
+    assert_eq!(bia.room.identity_key_of(ana.room.self_id()).as_deref(), Some(ANA_KEY));
+    assert_eq!(bia.room.identity_key_of(caio.room.self_id()), None);
+    assert_eq!(bia.room.address_of(ana.room.self_id()).map(|a| a.is_loopback()), Some(true));
+    assert!(bia.room.name_at(LOCALHOST).is_some());
+    assert!(!ana.room.send_direct(Uuid::new_v4(), b"ninguem"));
+
+    let direct = |to: Uuid, tail: &[u8]| {
+        let mut body = to.as_bytes().to_vec();
+        body.extend_from_slice(tail);
+        body
+    };
+    let to_bia = direct(bia.room.self_id(), b"para a Bia");
+    let to_caio = direct(caio.room.self_id(), b"para o Caio");
+    // Para outra pessoa e de quem não anuncia chave: a Bia ignora.
+    assert!(ana.room.send_direct(bia.room.self_id(), &screenflow_room::direct::direct_packet(ana.room.self_id(), &to_caio).unwrap()));
+    assert!(caio.room.send_direct(bia.room.self_id(), &screenflow_room::direct::direct_packet(caio.room.self_id(), &to_bia).unwrap()));
+    assert!(ana.room.send_direct(bia.room.self_id(), &screenflow_room::direct::direct_ack_packet(ana.room.self_id(), &to_bia).unwrap()));
+    let received = |room: &Room| -> Vec<screenflow_netroom::RoomDirectPacket> {
+        room.events.lock().unwrap().iter().filter_map(|e| if let RoomEvent::DirectReceived(d) = e { Some(d.clone()) } else { None }).collect()
+    };
+    wait_until("o pacote privado", Duration::from_secs(3), || !received(&bia).is_empty());
+    std::thread::sleep(Duration::from_millis(300));
+    let got = received(&bia);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].kind, screenflow_room::packet::RoomPacketType::DirectAck);
+    assert_eq!(got[0].sender, ana.room.self_id());
+    assert_eq!(got[0].sender_name, "Ana");
+    assert_eq!(got[0].identity_key, ANA_KEY);
+    assert_eq!(got[0].body, to_bia);
+    assert!(received(&caio).is_empty());
+
+    // Enxurrada: passa o que cabe no limite (24 de uma vez, 8 por segundo), o resto é descartado.
+    let flood = screenflow_room::direct::direct_packet(ana.room.self_id(), &to_bia).unwrap();
+    for _ in 0..60 {
+        ana.room.send_direct(bia.room.self_id(), &flood);
+    }
+    wait_until("a enxurrada", Duration::from_secs(3), || received(&bia).len() >= 20);
+    std::thread::sleep(Duration::from_millis(300));
+    let total = received(&bia).len();
+    assert!((20..=30).contains(&total), "{total}");
+}

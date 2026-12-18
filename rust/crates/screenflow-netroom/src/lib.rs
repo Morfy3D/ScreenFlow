@@ -6,8 +6,9 @@
 //!
 //! Ainda não portados (o C# continua sendo a versão publicada): a voz (`VoiceEngine`), o servidor ScreenFlow
 //! (`NetworkRoom.Server`), os servidores por rede (`Space`, `Governance`, `Stage`), os comandos do chat
-//! (`ChatControl`: digitando, reações, enquetes) e o chat privado (`Direct`). Os pacotes deles são ignorados por enquanto.
+//! (`ChatControl`: digitando, reações, enquetes). Os pacotes deles são ignorados por enquanto. O chat privado só passa pela
+//! sala (`RoomEvent::DirectReceived`, `NetworkRoom::send_direct`): cifrar, abrir e guardar é do `screenflow_room::direct_chat`.
 
 pub mod room;
 
-pub use room::{NetworkRoom, PrivateRoomPolicy, RoomEvent, RoomLocalState, RoomOptions};
+pub use room::{NetworkRoom, PrivateRoomPolicy, RoomDirectPacket, RoomEvent, RoomLocalState, RoomOptions};
