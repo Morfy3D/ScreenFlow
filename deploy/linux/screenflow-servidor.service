@@ -1,24 +1,23 @@
-# Servidor ScreenFlow (1.6.0) como serviço do systemd. O install-server.sh instala este arquivo em
-# /etc/systemd/system/. A configuração (nome, senha, porta) fica em /etc/screenflow-servidor.env, legível só pelo root.
+# Servidor ScreenFlow legado (C#) como serviço systemd: relay de mídia, sala, chat e voz.
 [Unit]
-Description=Servidor ScreenFlow (tela, chat e voz para todo mundo)
-Documentation=https://github.com/KaykyFerro/ScreenFlow/blob/main/docs/SERVIDOR.md
+Description=Servidor ScreenFlow (relay de mídia e sala)
+Documentation=https://github.com/MorfyLabs/ScreenFlow/blob/main/docs/SERVIDOR-VPS.md
 Wants=network-online.target
-After=network-online.target tailscaled.service
+After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/opt/screenflow-servidor/screenflow-servidor
+ExecStart=/opt/screenflow-servidor/screenflow-servidor --max-transmissoes 4 --max-assistindo 20 --max-pessoas 64
 EnvironmentFile=-/etc/screenflow-servidor.env
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
 
-# Usuário próprio, criado pelo systemd, sem acesso ao resto do PC. O chat, os canais e o log ficam em
-# /var/lib/screenflow-servidor (a variável STATE_DIRECTORY diz onde).
+# Usuário efêmero sem privilégios; dados persistentes em /var/lib/screenflow-servidor.
 DynamicUser=yes
 StateDirectory=screenflow-servidor
 StateDirectoryMode=0750
+UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -39,7 +38,7 @@ SystemCallArchitectures=native
 CapabilityBoundingSet=
 AmbientCapabilities=
 LimitNOFILE=65536
-# O .NET compila código na hora (precisa de memória que escreve e executa): MemoryDenyWriteExecute fica desligado.
+# A publicação é self-contained; o JIT do .NET precisa de memória executável.
 Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
 
 [Install]

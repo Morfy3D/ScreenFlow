@@ -1,25 +1,45 @@
 Servidor ScreenFlow para Linux
 ==============================
 
-Um PC onde todo mundo se conecta: a tela de quem transmite vai uma vez para o servidor e ele manda para cada pessoa
-que assiste. O chat, a voz e os canais também passam por ele e ficam guardados nele.
+O servidor legado C# recebe uma cópia da transmissão e encaminha vídeo, câmera e áudio para cada espectador da mesma sala.
+Ele também hospeda a sala, presença, chat, voz e canais.
 
-Instalar como serviço (liga sozinho quando o PC liga):
+## Instalar na VPS
 
-    sudo ./install-server.sh --tailscale --nome "Servidor do Kayky" --senha
+O instalador compila uma publicação Linux x64 self-contained e configura o serviço systemd:
 
-  --tailscale  instala o Tailscale pelo script oficial (se faltar) e mostra um link para entrar na sua conta
-  --senha      pergunta a senha do servidor (a mesma senha vai no app de cada pessoa)
+    sudo bash deploy/linux/install-relay.sh --nome "ScreenFlow VPS"
 
-Rodar sem instalar (para testar):
+Na primeira instalação, uma senha aleatória será gerada e exibida uma única vez. Guarde-a para usar no aplicativo.
+Ela fica protegida em /etc/screenflow-servidor.env (permissão 0600). Não compartilhe esse arquivo.
 
-    ./screenflow-servidor --nome "Servidor do Kayky" --senha "minha senha"
+Opções disponíveis: --porta, --max-transmissoes, --max-assistindo e --max-pessoas. Use --ajuda para ver os limites.
 
-No app de cada pessoa: Configurações › Servidor, coloque o endereço que o servidor mostrou (o 100.x do Tailscale, o
-26.x do Radmin VPN ou o da rede local) e a senha.
+## Configurar o ScreenFlow 1.8.5
 
-Portas: 47810/tcp, 47811/udp e 47812/udp (o install-server.sh libera no ufw ou no firewalld).
+Em cada computador, vá a Configurações › Servidor, selecione entrar em um servidor, e informe o endereço
+IP:PORTA e a senha gerada. Todos os participantes precisam entrar no mesmo servidor.
 
-Ver o que está acontecendo:  journalctl -u screenflow-servidor -f
-Desinstalar:                 sudo ./install-server.sh --remover
-Ajuda do programa:           ./screenflow-servidor --ajuda
+Na tela Transmissão, deixe ligado “Transmitir também pelo servidor”. O host envia uma cópia para a VPS;
+o relay distribui a mídia para os espectadores conectados à mesma sala.
+
+## Portas
+
+O servidor usa:
+- TCP 47810: controle e handshake
+- UDP 47811: vídeo e áudio
+- UDP 47812: sala, presença, chat e voz
+
+Além do UFW, libere as mesmas portas no firewall da Hostinger. Não remova as regras do Coordinator Rust
+(TCP 47820 e UDP 47821), caso ele também esteja em uso.
+
+## Operação
+
+    systemctl status screenflow-servidor --no-pager
+    journalctl -u screenflow-servidor -f
+    sudoedit /etc/screenflow-servidor.env
+    sudo systemctl restart screenflow-servidor
+
+O servidor usa uma cópia recebida por transmissão e envia cópias aos viewers. A banda de saída cresce com o número
+de espectadores; a configuração inicial limita 4 transmissões e 20 espectadores por transmissão para não sobrecarregar
+uma VPS pequena.
