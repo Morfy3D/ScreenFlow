@@ -29,9 +29,11 @@ use uuid::Uuid;
 
 mod chat_control;
 mod server;
+mod space;
 mod voice;
 
 pub use server::{RoomServerState, RoomServerStatus};
+pub use space::{SpaceOptions, is_local_network};
 pub use voice::{MicrophoneOpener, SpeakerAllowed};
 
 /// Pacotes para pessoas: pelo servidor, vão com o id de cada uma; direto, para o endereço dela.
@@ -140,6 +142,10 @@ pub enum RoomEvent {
     MessageDeleted(Uuid, u64),
     /// (1.7.0) Alguém reagiu a uma mensagem (autor e id).
     ReactionsChanged(Uuid, u64),
+    /// (1.5.0) Os canais do servidor por rede mudaram por causa de alguém.
+    SpaceChannelsChanged,
+    /// (1.6.0) Chegou algo novo dos cargos ou do dono (chame `apply_exclusions` e `apply_clears`).
+    GovernanceChanged,
     /// (1.4.1) O estado do servidor, o nome ou os canais dele mudaram.
     ServerChanged,
 }
@@ -184,9 +190,10 @@ pub struct RoomOptions {
     pub microphone: Option<MicrophoneOpener>,
     /// (1.5.0) A porta dividida: com ela, a sala não abre porta própria e recebe só o que é dela.
     pub hub: Option<Arc<crate::hub::RoomHub>>,
-    /// Um servidor por rede (o `IsSpace` da 1.8.5). A parte de servidor ainda não foi portada: por enquanto isto só diz
-    /// ao hub que esta sala não é a sala da rede (ela recebe só o lacrado com a etiqueta dela, nunca o resto).
-    pub space: bool,
+    /// (1.5.0) Um servidor por rede do Radmin (nada: a sala da rede ou a de um servidor ScreenFlow).
+    pub space: Option<SpaceOptions>,
+    /// O endereço é de uma rede deste PC (só para esses a sala chama quem os outros do servidor contaram).
+    pub is_local_network: Arc<dyn Fn(IpAddr) -> bool + Send + Sync>,
 }
 
 impl RoomOptions {
@@ -204,7 +211,8 @@ impl RoomOptions {
             voice_output: None,
             microphone: None,
             hub: None,
-            space: false,
+            space: None,
+            is_local_network: Arc::new(space::is_local_network),
         }
     }
 }
@@ -241,6 +249,7 @@ struct State {
     broadcasts_at: i64,
     started: i64,
     control: chat_control::ChatControlState,
+    space: space::SpaceState,
 }
 
 pub(crate) struct Inner {
@@ -319,6 +328,7 @@ impl NetworkRoom {
             broadcasts_at: i64::MIN,
             started: now_ms(),
             control: chat_control::ChatControlState::new(),
+            space: space::SpaceState::new(now_ms()),
         };
         Self {
             inner: Arc::new(Inner {
@@ -554,6 +564,15 @@ impl NetworkRoom {
         let voice = voice.filter(|v| v.is_valid() && v.key.is_none());
         let sticker = sticker.filter(|s| s.is_valid() && s.key.is_none());
         if text.is_empty() && image.is_none() && file.is_none() && voice.is_none() && sticker.is_none() {
+            return None;
+        }
+        let me = self.self_id();
+        // (1.8.3) Proibida de escrever por enquete; canal travado por enquete (só o dono e quem gerencia o servidor
+        // escrevem); modo lento por enquete: uma mensagem a cada 15 s (a mensagem de agora só conta se sair).
+        if self.inner.is_chat_muted(me) || self.inner.lock_blocks(me, channel) {
+            return None;
+        }
+        if !self.inner.slow_chat_allows(&mut lock(&self.inner.state), me, now_ms()) {
             return None;
         }
         if text.is_empty() {
@@ -879,11 +898,6 @@ impl Inner {
         self.stop.load(Ordering::SeqCst)
     }
 
-    /// Um servidor por rede (ver `RoomOptions::space`).
-    fn is_space(&self) -> bool {
-        self.options.space
-    }
-
     /// (1.5.0) Um datagrama desta sala, entregue pelo hub (na thread de recepção dele).
     pub(crate) fn deliver(self: &Arc<Self>, data: &[u8], from: SocketAddr) {
         if !self.stopped() && !data.is_empty() {
@@ -993,6 +1007,10 @@ impl Inner {
         for manual in &state.manual {
             add(*manual);
         }
+        // (1.5.0) Quem os outros do servidor disseram que também está nele (e ainda não respondeu).
+        for candidate in self.candidates(state, now) {
+            add(candidate);
+        }
         targets
     }
 
@@ -1096,6 +1114,7 @@ impl Inner {
                     events.push(RoomEvent::BlobFailed(id));
                 }
                 self.server_tick(now, &mut events);
+                self.space_tick(&mut state, now, &mut sends);
                 self.chat_control_tick(&mut state, now, &mut events, &mut sends);
                 if now - last_expire >= 1000 {
                     last_expire = now;
@@ -1113,6 +1132,7 @@ impl Inner {
                 self.send_to(&data, id, target);
             }
             self.finish(events);
+            self.restriction_tick(now);
         }
     }
 
@@ -1127,11 +1147,19 @@ impl Inner {
             if !presence.live() || presence.flags.has(PresenceFlags::VIA_SERVER) || presence.is_server() {
                 continue;
             }
+            // (1.6.0) Num servidor, só aparece quem tem "Transmitir" nos cargos.
+            if !self.may_stream(peer.id) {
+                continue;
+            }
             let announcement = to_announcement(presence, peer.watch_address());
             let key = announcement.key();
-            let host = DiscoveredHost { announcement, source: peer.end_point.ip(), last_seen: now, person: Some(peer.id), space: None };
-            if !found.iter().any(|h| h.announcement.key() == key) {
-                found.push(host);
+            let space = self.options.space.as_ref().map(|s| s.tag.clone());
+            let host = DiscoveredHost { announcement, source: peer.end_point.ip(), last_seen: now, person: Some(peer.id), space };
+            // A presença lacrada do servidor sabe mais (quem é a pessoa, de qual servidor) que o anúncio aberto.
+            match found.iter().position(|h| h.announcement.key() == key) {
+                Some(index) if self.is_space() => found[index] = host,
+                Some(_) => {}
+                None => found.push(host),
             }
         }
         found.sort_by(|a, b| a.announcement.host_name.cmp(&b.announcement.host_name));
@@ -1199,7 +1227,8 @@ impl Inner {
         }
         let opened;
         let mut data = data;
-        if kind == RoomPacketType::Sealed {
+        let was_sealed = kind == RoomPacketType::Sealed;
+        if was_sealed {
             // De uma sala privada: só abre com a chave desta sala (outra sala, ou chave velha demais, é ignorada).
             if !self.keys.active() {
                 return;
@@ -1215,6 +1244,10 @@ impl Inner {
             }
         } else if self.keys.active() || matches!(kind, RoomPacketType::Rekey | RoomPacketType::Roster) {
             // Na sala privada, nada aberto entra; troca de chave e lista do dono nunca valem abertas.
+            return;
+        }
+        // (1.6.0) Quem está expulso ou banido deste servidor não é ouvido.
+        if self.is_space() && self.is_excluded(sender, now) {
             return;
         }
         let body = packet::body(data);
@@ -1307,8 +1340,15 @@ impl Inner {
                         }
                     }
                 }
-                RoomPacketType::ChatControl => self.on_chat_control(&mut state, sender, body, from, now, &mut events, &mut sends),
-                // Servidor e servidores por rede: ainda não portados.
+                // (1.6.0) Em servidores, comandos do chat precisam vir lacrados com a chave do servidor.
+                RoomPacketType::ChatControl if !self.is_space() || was_sealed => {
+                    self.on_chat_control(&mut state, sender, body, from, now, &mut events, &mut sends)
+                }
+                // (1.5.0) Servidores por rede: só lacrados com a chave do servidor.
+                RoomPacketType::PeerList if was_sealed && self.is_space() => self.on_peer_list(&mut state, sender, body, now),
+                RoomPacketType::ChannelTable if was_sealed && self.is_space() => self.on_channel_table(&mut state, sender, body, now, &mut events),
+                // (1.6.0) Cargos e dono: só lacrados com a chave do servidor.
+                RoomPacketType::Governance if was_sealed && self.is_space() => self.on_governance(&mut state, sender, body, now, &mut events),
                 _ => {}
             }
         }
@@ -1351,6 +1391,8 @@ impl Inner {
         if update.is_new {
             log::info(&format!("Sala da rede: {} ({}) apareceu.", presence.name, from.ip()));
             sends.push((packet::presence(self.self_id(), &self.local_presence(state, false)), sender, from));
+            state.space.candidates.remove(&from);
+            self.on_space_peer_joined(state, &peer, sends);
             // Acabou de abrir: pede as mensagens recentes para os primeiros que aparecerem (pelo servidor, o histórico
             // vem do próprio servidor, que guarda o chat).
             if self.server_end_point().is_none() && now - state.started < 45_000 && state.history_requests < 3 {
@@ -1411,7 +1453,14 @@ impl Inner {
             }
         } else {
             sends.push((packet::chat_ack(self.self_id(), message.author_id, message.message_id), sender, from));
+            // (1.8.3) Quem está proibido de escrever (por enquete) não é lido; nem o que vai para um canal travado.
+            if self.is_chat_muted(sender) || self.lock_blocks(sender, message.channel.as_deref()) {
+                return;
+            }
             if state.history.contains(message.author_id, message.message_id) {
+                return;
+            }
+            if !self.slow_chat_allows(state, sender, now) {
                 return;
             }
             if !state.chat_limit.try_take(sender, now) {
@@ -1424,6 +1473,10 @@ impl Inner {
                 message.author_name = name;
             }
             message.time_ms = clamp_time(message.time_ms, now);
+        }
+        // Só o histórico repassado é comparado com a hora da limpeza: o relógio de quem escreve ao vivo pode estar atrasado.
+        if message.history && self.was_cleared(&message) {
+            return;
         }
         if state.history.add(message.clone()).is_none() {
             return;

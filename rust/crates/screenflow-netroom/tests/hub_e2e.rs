@@ -27,7 +27,13 @@ impl Room {
         let mut options = RoomOptions::new(Uuid::new_v4(), 0);
         options.broadcast_targets = Arc::new(Vec::new);
         options.hub = hub.cloned();
-        options.space = space;
+        if space {
+            options.space = Some(screenflow_netroom::SpaceOptions {
+                channels: Arc::default(),
+                tag: "0000000000000000".into(),
+                governance: None,
+            });
+        }
         let keep = events.clone();
         options.events = Some(Arc::new(move |event| keep.lock().unwrap().push(event)));
         let room = NetworkRoom::new(options, RoomLocalState::new(name));

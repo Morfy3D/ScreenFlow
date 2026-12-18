@@ -80,6 +80,10 @@ impl NetworkRoom {
     /// Entra na voz da rede, no canal `channel` (nada é a "Geral"), com o microfone (ou outra fonte, no autoteste). Já
     /// na voz, só troca de canal. Devolve o erro se o microfone ou o Opus não abrirem.
     pub fn join_voice(&self, input: Option<Box<dyn VoiceInput>>, channel: Option<&str>) -> Result<(), String> {
+        // (1.8.3) Tirada da chamada por enquete: não entra até acabar o prazo.
+        if self.inner.is_voice_banned(self.self_id()) {
+            return Ok(());
+        }
         let name = clean_voice_channel(channel);
         if self.inner.stopped() {
             return Ok(());
@@ -174,21 +178,7 @@ impl NetworkRoom {
 
     /// Sai da voz: o som de saída toca e o microfone fecha logo depois.
     pub fn leave_voice(&self) {
-        let engine = lock(&self.inner.voice).take();
-        lock(&self.inner.state).in_voice = false;
-        let Some(engine) = engine else { return };
-        engine.set_muted(true);
-        if lock(&self.inner.voice_settings).sounds {
-            engine.play(VoiceCue::Leave);
-        }
-        self.inner.announce_soon.store(true, Ordering::SeqCst);
-        self.inner.emit(vec![RoomEvent::VoiceChanged, RoomEvent::PeersChanged]);
-        // Deixa o som de saída tocar antes de fechar.
-        let _ = std::thread::Builder::new().name("ScreenFlow saída da voz".into()).spawn(move || {
-            std::thread::sleep(Duration::from_millis(350));
-            drop(engine);
-            log::info("Saiu da voz da rede.");
-        });
+        self.inner.leave_voice();
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -204,21 +194,7 @@ impl NetworkRoom {
 
     /// Muda o mudo e o ensurdecer de uma vez, com um som só.
     pub fn set_voice_state(&self, muted: bool, deafened: bool) {
-        {
-            let mut state = lock(&self.inner.state);
-            if state.muted == muted && state.deafened == deafened {
-                return;
-            }
-            state.muted = muted;
-            state.deafened = deafened;
-        }
-        if let Some(voice) = self.voice() {
-            voice.set_deafened(deafened);
-            voice.set_muted(muted || deafened);
-            self.inner.play_cue(if muted || deafened { VoiceCue::Mute } else { VoiceCue::Unmute });
-        }
-        self.inner.announce_soon.store(true, Ordering::SeqCst);
-        self.inner.emit(vec![RoomEvent::VoiceChanged, RoomEvent::PeersChanged]);
+        self.inner.set_voice_state(muted, deafened);
     }
 
     /// Volume de uma pessoa só, para você (0 = silenciada; 1 = normal; até 2). Vale também depois de sair e voltar.
@@ -376,7 +352,8 @@ impl Inner {
         if !lock(&self.voice_settings).sounds {
             return;
         }
-        if let Some(voice) = lock(&self.voice).clone() {
+        let voice = lock(&self.voice).clone();
+        if let Some(voice) = voice {
             voice.play(cue);
         }
     }
@@ -399,6 +376,47 @@ impl Inner {
                 }
             }
         }
+    }
+
+    pub(super) fn leave_voice(&self) {
+        let engine = lock(&self.voice).take();
+        lock(&self.state).in_voice = false;
+        let Some(engine) = engine else { return };
+        engine.set_muted(true);
+        if lock(&self.voice_settings).sounds {
+            engine.play(VoiceCue::Leave);
+        }
+        self.announce_soon.store(true, Ordering::SeqCst);
+        self.emit(vec![RoomEvent::VoiceChanged, RoomEvent::PeersChanged]);
+        // Deixa o som de saída tocar antes de fechar.
+        let _ = std::thread::Builder::new().name("ScreenFlow saída da voz".into()).spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            drop(engine);
+            log::info("Saiu da voz da rede.");
+        });
+    }
+
+    /// Muda o mudo e o ensurdecer de uma vez, com um som só.
+    pub(super) fn set_voice_state(&self, muted: bool, deafened: bool) {
+        // (1.8.3) Microfone silenciado ou ensurdecida por enquete: não dá para voltar até acabar o prazo.
+        let muted = muted || self.is_voice_muted(self.self_id());
+        let deafened = deafened || self.is_deafened_by_poll(self.self_id());
+        {
+            let mut state = lock(&self.state);
+            if state.muted == muted && state.deafened == deafened {
+                return;
+            }
+            state.muted = muted;
+            state.deafened = deafened;
+        }
+        let voice = lock(&self.voice).clone();
+        if let Some(voice) = voice {
+            voice.set_deafened(deafened);
+            voice.set_muted(muted || deafened);
+            self.play_cue(if muted || deafened { VoiceCue::Mute } else { VoiceCue::Unmute });
+        }
+        self.announce_soon.store(true, Ordering::SeqCst);
+        self.emit(vec![RoomEvent::VoiceChanged, RoomEvent::PeersChanged]);
     }
 
     /// Um quadro do microfone pronto: vai para quem está no mesmo canal e não está ensurdecido.
@@ -437,6 +455,10 @@ impl Inner {
         let Some(peer) = state.peers.touch(sender, from, now).cloned() else { return };
         let mine = state.in_voice.then(|| state.voice_channel.clone());
         if !peer.presence.in_voice_channel(mine.as_deref()) {
+            return;
+        }
+        // (1.8.3) Silenciada ou tirada da chamada por enquete: a voz dela não toca.
+        if self.is_voice_muted(sender) {
             return;
         }
         let (mut current, mut previous) = (frame.current.to_vec(), frame.previous.to_vec());

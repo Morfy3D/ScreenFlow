@@ -130,6 +130,19 @@ pub fn radmin_broadcasts(include_lan: bool) -> Vec<IpAddr> {
     radmin_broadcasts_from(&adapters, include_lan)
 }
 
+/// Os IPv4 das placas deste PC, com a máscara (sem loopback).
+pub fn ipv4_networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    let Ok(interfaces) = if_addrs::get_if_addrs() else { return Vec::new() };
+    interfaces
+        .into_iter()
+        .filter(|nic| !nic.is_loopback())
+        .filter_map(|nic| match nic.addr {
+            if_addrs::IfAddr::V4(v4) => Some((v4.ip, v4.netmask)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// O endereço deste PC que o sistema usa para chegar em `remote` (`None` se não tem rota).
 pub fn route_to(remote: IpAddr) -> Option<IpAddr> {
     let bind: SocketAddr = if remote.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };

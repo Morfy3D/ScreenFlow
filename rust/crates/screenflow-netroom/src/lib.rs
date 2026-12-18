@@ -8,8 +8,10 @@
 //!
 //! A sala pelo servidor ScreenFlow está em `room/server.rs`.
 //!
-//! Ainda não portados (o C# continua sendo a versão publicada): os servidores por rede (`Space`, `Governance`, `Stage`) e, dos comandos do chat, as enquetes e
-//! o palco (que dependem dos cargos). Os pacotes deles são ignorados por enquanto. Digitando, reações, excluir as próprias
+//! Os servidores por rede (canais, lista de quem está, cargos e castigos) estão em `room/space.rs`.
+//!
+//! Ainda não portados (o C# continua sendo a versão publicada): o Palco (`Stage`) e, dos comandos do chat, as enquetes
+//! e excluir mensagem dos outros. Os pacotes deles são ignorados por enquanto. Digitando, reações, excluir as próprias
 //! mensagens e o ping da voz já estão aqui (`room/chat_control.rs`). O chat privado só passa pela
 //! sala (`RoomEvent::DirectReceived`, `NetworkRoom::send_direct`): cifrar, abrir e guardar é do `screenflow_room::direct_chat`.
 
@@ -17,4 +19,4 @@ pub mod hub;
 pub mod room;
 
 pub use hub::{PublicPacketSink, RoomHub};
-pub use room::{MicrophoneOpener, NetworkRoom, PrivateRoomPolicy, RoomDirectPacket, RoomEvent, RoomLocalState, RoomOptions, RoomServerState, RoomServerStatus, SpeakerAllowed};
+pub use room::{MicrophoneOpener, NetworkRoom, PrivateRoomPolicy, RoomDirectPacket, RoomEvent, RoomLocalState, RoomOptions, RoomServerState, RoomServerStatus, SpaceOptions, SpeakerAllowed, is_local_network};
