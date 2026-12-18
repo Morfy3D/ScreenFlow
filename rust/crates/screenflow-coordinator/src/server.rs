@@ -8,7 +8,7 @@ use rand_core::{OsRng, RngCore};
 use screenflow_security::{b64, cipher::PacketCipher, key_exchange::KeyExchange, session};
 use std::collections::HashMap;
 use std::io;
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -109,7 +109,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl CoordinatorServer {
     pub fn bind(options: CoordinatorOptions) -> io::Result<Arc<Self>> {
-        if options.token.as_bytes().len() < 20 {
+        if options.token.len() < 20 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "SCREENFLOW_COORDINATOR_TOKEN precisa ter pelo menos 20 bytes"));
         }
         let listener = TcpListener::bind(options.tcp_bind)?;
@@ -270,7 +270,7 @@ fn handle_connection(mut stream: TcpStream, remote: SocketAddr, shared: Arc<Shar
     let welcome = ServerMessage::Welcome {
         peer_id: peer.id,
         udp_cookie: b64::encode(cookie),
-        udp_endpoint: shared.udp_endpoint.to_string(),
+        udp_endpoint: observed_udp_endpoint(remote, shared.udp_endpoint.port()).to_string(),
         peers: existing.iter().map(|p| p.snapshot()).collect(),
     };
     if let Err(error) = peer.send(&welcome) {
@@ -446,6 +446,14 @@ fn clean_name(name: &str) -> String {
     name.chars().filter(|c| !c.is_control()).take(48).collect::<String>().trim().to_string()
 }
 
+fn observed_udp_endpoint(remote: SocketAddr, udp_port: u16) -> SocketAddr {
+    let ip = match remote.ip() {
+        IpAddr::V6(address) => address.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(address)),
+        address => address,
+    };
+    SocketAddr::new(ip, udp_port)
+}
+
 fn directional_transcript(transcript: &[u8], direction: &[u8]) -> Vec<u8> {
     let mut result = Vec::with_capacity(transcript.len() + 40);
     result.extend_from_slice(transcript);
@@ -469,6 +477,12 @@ fn epoch_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn udp_endpoint_uses_the_remote_address_not_the_wildcard_bind() {
+        let remote: SocketAddr = "[::ffff:203.0.113.9]:41000".parse().unwrap();
+        assert_eq!(observed_udp_endpoint(remote, 47821), "203.0.113.9:47821".parse().unwrap());
+    }
 
     #[test]
     fn cleans_candidates_and_names() {
