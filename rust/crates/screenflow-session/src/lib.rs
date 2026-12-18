@@ -6,6 +6,7 @@
 //! A captura da tela, da câmera e do som fica atrás de [`media::MediaBackend`]: no Windows, DXGI/WGC e WASAPI; nos testes,
 //! uma imagem sintética pelo mesmo encoder do FFmpeg.
 
+pub mod app_mixer;
 pub mod discovery;
 pub mod host;
 pub mod media;
