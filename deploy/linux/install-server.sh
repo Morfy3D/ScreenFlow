@@ -122,9 +122,11 @@ install -o root -g root -m 0755 "$PUBLISHED_BINARY" "$INSTALL_DIR/screenflow-ser
 # Não substitui senha/configuração criada em uma instalação anterior.
 if [[ ! -f "$ENV_FILE" ]]; then
   PASSWORD="$(openssl rand -hex 24)"
+  ENV_NAME="${SERVER_NAME//\\/\\\\}"
+  ENV_NAME="${ENV_NAME//\"/\\\"}"
   umask 077
   {
-    printf 'SCREENFLOW_NOME="%s"\n' "$SERVER_NAME"
+    printf 'SCREENFLOW_NOME="%s"\n' "$ENV_NAME"
     printf 'SCREENFLOW_SENHA="%s"\n' "$PASSWORD"
     printf 'SCREENFLOW_PORTA=%s\n' "$BASE_PORT"
   } > "$ENV_FILE"
