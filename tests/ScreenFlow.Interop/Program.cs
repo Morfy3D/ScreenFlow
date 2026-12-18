@@ -76,23 +76,35 @@ Say($"timeout frames={frames} stats={statsSeen} audio={session.AudioMeter?.Updat
 return 1;
 
 // A sala da rede da 1.8.5 contra a sala em Rust (127.0.0.1): entra pelo IP, vê a outra, conversa (com o convite, tudo
-// lacrado com a chave da sala privada) e sai. Linhas: "peer <id> <nome>", "chat <id> <texto>", "acked", "ok".
+// lacrado com a chave da sala privada), avisa que está digitando, reage, recebe a reação, exclui a própria mensagem e
+// sai. Linhas: "self", "peer <id> <nome>", "sent <id>", "chat <id> <texto>", "reacted", "reaction <emoji> <quantos>",
+// "deleted", "ok".
 async Task<int> RoomAsync(int rustPort, string rustId, string? inviteCode)
 {
     var self = Guid.NewGuid();
-    await using var room = new NetworkRoom(self, 0, new RoomLocalState("Sala C#")) { BroadcastTargets = () => [] };
+    using var signer = SpaceSigner.Create();
+    await using var room = new NetworkRoom(self, 0, new RoomLocalState("Sala C#")) { BroadcastTargets = () => [], SigningKey = signer.PublicKeyText };
+    room.ControlSigner = signer;
     if (inviteCode is not null)
     {
         if (!RoomInvite.TryParse(inviteCode, out var invite)) { Say("convite inválido"); return 3; }
         room.UsePrivateRoom(invite);
     }
     var rust = Guid.Parse(rustId);
-    var heard = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var heard = new TaskCompletionSource<RoomChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var reacted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     room.MessageReceived += message =>
     {
         if (message.AuthorId != rust) return;
         Say($"chat {message.AuthorId:N} {message.AuthorName}|{message.Text}");
-        heard.TrySetResult(message.Text);
+        heard.TrySetResult(message);
+    };
+    RoomChatMessage? mine = null;
+    room.ReactionsChanged += (author, id) =>
+    {
+        if (mine is null || author != self || id != mine.MessageId) return;
+        foreach (var (emoji, count, _) in room.Reactions.For(author, id, self)) Say($"reaction {emoji} {count}");
+        reacted.TrySetResult(true);
     };
     room.Start();
     if (room.Error is { } error) { Say($"erro {error}"); return 4; }
@@ -102,9 +114,20 @@ async Task<int> RoomAsync(int rustPort, string rustId, string? inviteCode)
     while (DateTime.UtcNow < deadline && !room.Peers.Any(p => p.Id == rust)) await Task.Delay(50);
     if (room.Peers.FirstOrDefault(p => p.Id == rust) is not { } peer) { Say("timeout peer"); return 1; }
     Say($"peer {peer.Id:N} {peer.Presence.Name}|{peer.Presence.Version}");
+    room.SetActivity(ChatActivity.Typing, "jogos");
+    await Task.Delay(300);
     var sent = room.SendChat("olá do C#", channel: "jogos");
+    mine = sent;
     Say($"sent {sent?.MessageId}");
     if (await Task.WhenAny(heard.Task, Task.Delay(30000)) != heard.Task) { Say("timeout chat"); return 1; }
+    var theirs = await heard.Task;
+    if (room.ToggleReaction(rust, theirs.MessageId, 5) is { } refused) { Say($"erro reação {refused}"); return 5; }
+    Say("reacted");
+    if (await Task.WhenAny(reacted.Task, Task.Delay(30000)) != reacted.Task) { Say("timeout reaction"); return 1; }
+    if (room.DeleteMessage(self, sent!.MessageId) is { } notDeleted) { Say($"erro exclusão {notDeleted}"); return 5; }
+    Say("deleted");
+    // As exclusões se repetem (700 ms): espera elas saírem antes de fechar.
+    await Task.Delay(1600);
     Say("ok");
     return 0;
 }

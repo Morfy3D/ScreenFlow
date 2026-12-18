@@ -11,18 +11,23 @@ use screenflow_room::log;
 use screenflow_room::net_time::NetTime;
 use screenflow_room::packet::{self, ChatImage, PresenceFlags, RoomChatMessage, RoomPacketType, RoomPresence};
 use screenflow_room::private_room::{self, RoomInvite, RoomKeyExchange, RoomKeyring, SECRET_BYTES};
+use screenflow_room::reactions::ReactionBook;
 use screenflow_room::room_state::{ChatHistory, ChatOutbox, RateLimiter, RoomPeer, RoomPeerTable};
 use screenflow_room::status::UserStatus;
 use screenflow_room::text;
+use screenflow_room::typing::{TypingSender, TypingTracker};
+use screenflow_security::signer::SpaceSigner;
 use screenflow_session::discovery::DiscoveredHost;
 use socket2::{Domain, Protocol, Socket, Type};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+mod chat_control;
 
 /// A porta da sala (UDP), a mesma que o instalador libera no firewall.
 pub const DEFAULT_PORT: u16 = 47802;
@@ -118,6 +123,12 @@ pub enum RoomEvent {
     /// (1.5.0) Chegou uma mensagem privada (ou a confirmação de uma) para este PC, de alguém que está na sala e
     /// anuncia a chave do chat privado.
     DirectReceived(RoomDirectPacket),
+    /// Quem está digitando mudou, ou um aviso venceu.
+    TypingChanged,
+    /// Uma mensagem foi excluída por alguém (autor e id).
+    MessageDeleted(Uuid, u64),
+    /// (1.7.0) Alguém reagiu a uma mensagem (autor e id).
+    ReactionsChanged(Uuid, u64),
 }
 
 /// Um pacote do chat privado que chegou, com quem mandou e a chave que ele anuncia nesta sala. Quem cifra, abre,
@@ -203,6 +214,7 @@ struct State {
     broadcasts: Vec<IpAddr>,
     broadcasts_at: i64,
     started: i64,
+    control: chat_control::ChatControlState,
 }
 
 struct Inner {
@@ -217,6 +229,8 @@ struct Inner {
     threads: Mutex<Vec<JoinHandle<()>>>,
     error: Mutex<Option<String>>,
     uploads: (Mutex<usize>, Condvar),
+    control_signer: Mutex<Option<Arc<SpaceSigner>>>,
+    clock: Instant,
 }
 
 /// Uma sala da rede, aberta na porta dela.
@@ -268,6 +282,7 @@ impl NetworkRoom {
             broadcasts: Vec::new(),
             broadcasts_at: i64::MIN,
             started: now_ms(),
+            control: chat_control::ChatControlState::new(),
         };
         Self {
             inner: Arc::new(Inner {
@@ -282,6 +297,8 @@ impl NetworkRoom {
                 threads: Mutex::new(Vec::new()),
                 error: Mutex::new(None),
                 uploads: (Mutex::new(0), Condvar::new()),
+                control_signer: Mutex::new(None),
+                clock: Instant::now(),
             }),
         }
     }
@@ -486,14 +503,22 @@ impl NetworkRoom {
         message.reply = reply.filter(|r| r.is_valid());
         let data = packet::chat(self_id, &message);
         let targets: Vec<SocketAddr>;
+        let stopped_typing;
         {
             let mut state = lock(&self.inner.state);
             state.history.add(message.clone());
+            // Mandou a mensagem: o aviso de "digitando" acabou.
+            stopped_typing = self.inner.stopped_typing(&mut state);
             let peers: Vec<&RoomPeer> =
                 state.peers.all().filter(|p| message.in_default_channel() || p.presence.supports_channels()).collect();
             targets = peers.iter().map(|p| p.end_point).collect();
             let ids: Vec<Uuid> = peers.iter().map(|p| p.id).collect();
             state.outbox.add(&message, data.clone(), ids, now);
+        }
+        if let Some((typing, typing_targets)) = stopped_typing {
+            for target in typing_targets {
+                self.inner.send(&typing, target);
+            }
         }
         for target in targets {
             self.inner.send(&data, target);
@@ -955,6 +980,7 @@ impl Inner {
                     log::info(&format!("Sala da rede: ninguém mandou o arquivo {id}."));
                     events.push(RoomEvent::BlobFailed(id));
                 }
+                self.chat_control_tick(&mut state, now, &mut events, &mut sends);
                 if now - last_expire >= 1000 {
                     last_expire = now;
                     for gone in state.peers.expire(now) {
@@ -1155,7 +1181,8 @@ impl Inner {
                         }
                     }
                 }
-                // Servidor, servidores por rede e comandos do chat: ainda não portados.
+                RoomPacketType::ChatControl => self.on_chat_control(&mut state, sender, body, from, now, &mut events, &mut sends),
+                // Servidor e servidores por rede: ainda não portados.
                 _ => {}
             }
         }
@@ -1232,6 +1259,9 @@ impl Inner {
     fn on_peer_gone(&self, state: &mut State, peer: RoomPeer, reason: &str, events: &mut Events) {
         log::info(&format!("Sala da rede: {} {reason}.", peer.presence.name));
         state.outbox.forget(peer.id);
+        if state.control.typing.clear(peer.id) {
+            events.push(RoomEvent::TypingChanged);
+        }
         state.downloads.forget(peer.id, NetTime::from_unix_ms(now_ms()));
         if peer.presence.in_any_voice() {
             events.push(RoomEvent::PeerLeftVoice(peer.clone()));
@@ -1268,6 +1298,10 @@ impl Inner {
         }
         if state.history.add(message.clone()).is_none() {
             return;
+        }
+        // Quem mandou a mensagem não está mais digitando.
+        if !message.history && state.control.typing.clear(message.author_id) {
+            events.push(RoomEvent::TypingChanged);
         }
         // A imagem vem de quem escreveu ou, se ele já saiu (histórico), de quem repassou a mensagem.
         let sources = [message.author_id, sender];

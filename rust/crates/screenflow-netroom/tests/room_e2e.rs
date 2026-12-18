@@ -298,3 +298,142 @@ fn direct_packets_reach_only_their_recipient_from_someone_with_a_key() {
     let total = received(&bia).len();
     assert!((20..=30).contains(&total), "{total}");
 }
+
+fn signed_room(name: &str) -> (Room, Arc<screenflow_security::signer::SpaceSigner>) {
+    let signer = Arc::new(screenflow_security::signer::SpaceSigner::create());
+    let key = signer.public_key_text();
+    let room = Room::open(name, |o| o.signing_key = Some(key));
+    room.room.set_control_signer(Some(signer.clone()));
+    (room, signer)
+}
+
+#[test]
+fn typing_reactions_and_deletes_reach_the_room() {
+    use screenflow_room::control::ChatActivity;
+    let (ana, _) = signed_room("Ana");
+    let (bia, _) = signed_room("Bia");
+    ana.link(&bia);
+    wait_until("se verem", Duration::from_secs(5), || ana.sees(&bia) && bia.sees(&ana));
+
+    // Digitando: aparece para a Bia e some quando a mensagem chega.
+    ana.room.set_activity(ChatActivity::Typing, None);
+    wait_until("o digitando", Duration::from_secs(3), || bia.room.typing(None).iter().any(|(id, name, a)| *id == ana.room.self_id() && name == "Ana" && *a == ChatActivity::Typing));
+    assert!(bia.room.typing(Some("jogos")).is_empty());
+    let message = ana.room.send_chat("oi", None, None, None, None, None, None).unwrap();
+    wait_until("a mensagem tirar o digitando", Duration::from_secs(3), || bia.room.typing(None).is_empty() && bia.room.messages().len() == 1);
+    assert!(bia.count(|e| matches!(e, RoomEvent::TypingChanged)) >= 2);
+    // Depois de mandar, o próximo "digitando" sai na hora (não espera os 3 s de repetição).
+    ana.room.set_activity(ChatActivity::Typing, None);
+    wait_until("o digitando de novo", Duration::from_secs(1), || !bia.room.typing(None).is_empty());
+    // Num canal, e ao parar o aviso vai para o canal em que estava.
+    ana.room.set_activity(ChatActivity::Recording, Some("jogos"));
+    wait_until("o gravando no canal", Duration::from_secs(1), || bia.room.typing(Some("jogos")).iter().any(|(_, _, a)| *a == ChatActivity::Recording));
+    ana.room.set_activity(ChatActivity::None, None);
+    wait_until("parar no canal", Duration::from_secs(1), || bia.room.typing(Some("jogos")).is_empty());
+
+    // Reação: a Bia reage, a Ana vê; reagir de novo tira.
+    assert_eq!(bia.room.toggle_reaction(ana.room.self_id(), message.message_id, 999).as_deref(), Some("Esta reação não existe."));
+    assert!(bia.room.toggle_reaction(ana.room.self_id(), message.message_id, 0).is_none());
+    assert_eq!(bia.room.reactions_for(ana.room.self_id(), message.message_id), vec![(0, 1, true)]);
+    wait_until("a reação", Duration::from_secs(3), || ana.room.reactions_for(ana.room.self_id(), message.message_id) == vec![(0, 1, false)]);
+    assert!(bia.room.toggle_reaction(ana.room.self_id(), message.message_id, 0).is_none());
+    wait_until("tirar a reação", Duration::from_secs(3), || ana.room.reactions_for(ana.room.self_id(), message.message_id).is_empty());
+
+    // Excluir: só a própria; some para os dois.
+    assert!(!bia.room.can_delete(bia.room.self_id(), ana.room.self_id()));
+    assert_eq!(bia.room.delete_message(ana.room.self_id(), message.message_id).as_deref(), Some("Você não pode excluir esta mensagem."));
+    assert!(ana.room.delete_message(ana.room.self_id(), message.message_id).is_none());
+    assert!(ana.room.messages().is_empty());
+    wait_until("a exclusão", Duration::from_secs(3), || bia.room.messages().is_empty());
+    assert!(bia.count(|e| matches!(e, RoomEvent::MessageDeleted(a, id) if *a == ana.room.self_id() && *id == message.message_id)) >= 1);
+    assert_eq!(ana.room.delete_message(ana.room.self_id(), message.message_id).as_deref(), Some("Esta mensagem já não está no histórico."));
+    assert!(bia.room.toggle_reaction(ana.room.self_id(), message.message_id, 0).is_some());
+}
+
+#[test]
+fn unsigned_or_forged_controls_are_ignored_and_pings_come_back() {
+    use screenflow_room::control::{self, ChatControlMessage};
+    use screenflow_room::packet::{self, PresenceFlags, RoomPresence};
+    use screenflow_security::signer::SpaceSigner;
+    let (bia, _) = signed_room("Bia");
+    let socket = std::net::UdpSocket::bind((LOCALHOST, 0)).unwrap();
+    socket.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+    let target = (LOCALHOST, bia.room.port());
+    let real = Uuid::new_v4();
+    let real_key = SpaceSigner::create();
+    let mut presence = RoomPresence::new("Real", "1.8.5", PresenceFlags::CHANNELS);
+    presence.signing_key = Some(real_key.public_key_text());
+    socket.send_to(&packet::presence(real, &presence), target).unwrap();
+    wait_until("a presença", Duration::from_secs(5), || bia.room.peers().iter().any(|p| p.id == real));
+    let typing = control::chat_control(real, &ChatControlMessage::Typing { activity: screenflow_room::control::ChatActivity::Typing, channel: None }).unwrap();
+    socket.send_to(&typing, target).unwrap();
+    wait_until("o digitando", Duration::from_secs(3), || !bia.room.typing(None).is_empty());
+    let mut message = screenflow_room::packet::RoomChatMessage::new(real, "Real", 5, 0, "minha");
+    message.time_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    socket.send_to(&packet::chat(real, &message), target).unwrap();
+    wait_until("a mensagem", Duration::from_secs(3), || bia.room.messages().len() == 1);
+    // A mensagem tira o "digitando" de quem a mandou (este PC nunca avisou que parou).
+    assert!(bia.room.typing(None).is_empty());
+    let time = message.time_ms;
+
+    // Reação assinada por outra chave, ou de outra pessoa: nada muda.
+    let forger = SpaceSigner::create();
+    let send = |m: ChatControlMessage| socket.send_to(&control::chat_control(real, &m).unwrap(), target).unwrap();
+    send(ChatControlMessage::Reaction {
+        author: real, message_id: 5, emoji: 1, add: true, time,
+        signature: forger.sign(&control::reaction_statement(real, real, 5, 1, true, time)).to_vec(),
+    });
+    // Excluir com a assinatura de outra mensagem.
+    send(ChatControlMessage::Delete { author: real, message_id: 5, signature: real_key.sign(&control::delete_statement(real, real, 6)).to_vec() });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(bia.room.reactions_for(real, 5).is_empty());
+    assert_eq!(bia.room.messages().len(), 1);
+    // Reação velha demais.
+    send(ChatControlMessage::Reaction {
+        author: real, message_id: 5, emoji: 1, add: true, time: time - 6 * 60 * 1000,
+        signature: real_key.sign(&control::reaction_statement(real, real, 5, 1, true, time - 6 * 60 * 1000)).to_vec(),
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(bia.room.reactions_for(real, 5).is_empty());
+    // As certas valem.
+    send(ChatControlMessage::Reaction {
+        author: real, message_id: 5, emoji: 1, add: true, time,
+        signature: real_key.sign(&control::reaction_statement(real, real, 5, 1, true, time)).to_vec(),
+    });
+    wait_until("a reação", Duration::from_secs(3), || bia.room.reactions_for(real, 5) == vec![(1, 1, false)]);
+    send(ChatControlMessage::Delete { author: real, message_id: 5, signature: real_key.sign(&control::delete_statement(real, real, 5)).to_vec() });
+    wait_until("a exclusão", Duration::from_secs(3), || bia.room.messages().is_empty());
+
+    // Ping: volta a mesma marca, só para quem perguntou.
+    send(ChatControlMessage::Ping { reply: false, stamp: 123_456 });
+    let mut buffer = [0u8; 1500];
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut answered = false;
+    while Instant::now() < deadline && !answered {
+        if let Ok((length, _)) = socket.recv_from(&mut buffer)
+            && let Some((packet::RoomPacketType::ChatControl, _)) = packet::read_header(&buffer[..length])
+        {
+            answered = control::read_chat_control(packet::body(&buffer[..length])) == Some(ChatControlMessage::Ping { reply: true, stamp: 123_456 });
+        }
+    }
+    assert!(answered);
+    // Resposta com uma marca que este PC não mandou: não vira ping.
+    send(ChatControlMessage::Ping { reply: true, stamp: i64::MAX });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(bia.room.ping_to(real), None);
+
+    // Um aviso de "digitando" sem continuação vence sozinho em 6 s.
+    socket.send_to(&typing, target).unwrap();
+    wait_until("o digitando", Duration::from_secs(3), || !bia.room.typing(None).is_empty());
+    let changes = bia.count(|e| matches!(e, RoomEvent::TypingChanged));
+    // A presença continua chegando: quem tira o aviso é o vencimento, não a saída da pessoa.
+    let mut last_presence = Instant::now();
+    wait_until("o aviso vencer", Duration::from_secs(8), || {
+        if last_presence.elapsed() > Duration::from_millis(1000) {
+            last_presence = Instant::now();
+            socket.send_to(&packet::presence(real, &presence), target).unwrap();
+        }
+        bia.count(|e| matches!(e, RoomEvent::TypingChanged)) > changes
+    });
+    assert!(bia.room.peers().iter().any(|p| p.id == real));
+}

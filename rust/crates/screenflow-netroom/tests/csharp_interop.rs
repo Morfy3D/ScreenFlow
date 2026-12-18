@@ -1,5 +1,6 @@
 //! A sala da rede da 1.8.5 (o `NetworkRoom` de verdade, pelo projeto `tests/ScreenFlow.Interop`) contra a sala em Rust no
-//! mesmo PC: se veem, conversam com confirmação e, com o convite, tudo vai lacrado com a chave da sala privada. Só roda
+//! mesmo PC: se veem, conversam com confirmação, avisam que estão digitando, reagem e excluem; com o convite, tudo vai
+//! lacrado com a chave da sala privada. Só roda
 //! onde `SCREENFLOW_CSHARP_INTEROP` aponta para o executável (o CI "Rust (Windows)" compila e aponta; lá é obrigatório).
 
 use screenflow_netroom::{NetworkRoom, RoomEvent, RoomLocalState, RoomOptions};
@@ -35,11 +36,14 @@ fn talk_with_csharp(private: bool) {
     let events = Arc::new(Mutex::new(Vec::<RoomEvent>::new()));
     let mut options = RoomOptions::new(Uuid::new_v4(), 0);
     options.broadcast_targets = Arc::new(Vec::new);
+    let signer = Arc::new(screenflow_security::signer::SpaceSigner::create());
+    options.signing_key = Some(signer.public_key_text());
     {
         let events = events.clone();
         options.events = Some(Arc::new(move |event| events.lock().unwrap().push(event)));
     }
     let room = NetworkRoom::new(options, RoomLocalState::new("Sala Rust"));
+    room.set_control_signer(Some(signer));
     let invite = RoomInvite::create(room.self_id());
     if private {
         room.use_private_room(Some(&invite), false, None);
@@ -87,11 +91,26 @@ fn talk_with_csharp(private: bool) {
     wait_until("a mensagem da sala em C#", Duration::from_secs(10), || room.messages().iter().any(|m| m.author_id == csharp));
     let message = room.messages().into_iter().find(|m| m.author_id == csharp).unwrap();
     assert_eq!((message.author_name.as_str(), message.text.as_str(), message.channel.as_deref()), ("Sala C#", "olá do C#", Some("jogos")));
-    room.send_chat("olá do Rust", None, None, None, None, None, None).unwrap();
+    // O "digitando" da 1.8.5 chegou (e a mensagem tirou).
+    let typing_changes = events.lock().unwrap().iter().filter(|e| matches!(e, RoomEvent::TypingChanged)).count();
+    assert!(typing_changes >= 2, "{typing_changes}");
+    assert!(room.typing(Some("jogos")).is_empty());
+    let ours = room.send_chat("olá do Rust", None, None, None, None, None, None).unwrap();
     let chat = next("chat");
     assert_eq!(chat[1], room.self_id().simple().to_string());
     assert_eq!(chat[2], "Sala Rust|olá do Rust");
     wait_until("a confirmação da sala em C#", Duration::from_secs(5), || room.awaiting_ack() == 0);
+
+    // A 1.8.5 reage à nossa (assinada com a chave dela) e a nossa reação chega lá.
+    next("reacted");
+    wait_until("a reação da sala em C#", Duration::from_secs(5), || room.reactions_for(ours.author_id, ours.message_id) == vec![(5, 1, false)]);
+    assert!(room.toggle_reaction(csharp, message.message_id, 2).is_none());
+    assert_eq!(next("reaction")[1..], ["2".to_string(), "1".to_string()]);
+
+    // A 1.8.5 exclui a própria mensagem: some daqui.
+    next("deleted");
+    wait_until("a exclusão da sala em C#", Duration::from_secs(5), || !room.messages().iter().any(|m| m.author_id == csharp));
+    assert!(events.lock().unwrap().iter().any(|e| matches!(e, RoomEvent::MessageDeleted(a, id) if *a == csharp && *id == message.message_id)));
     next("ok");
 
     // A sala em C# fecha avisando e some daqui. Na 1.8.5 a presença da vez pode sair logo depois do aviso (a thread do
