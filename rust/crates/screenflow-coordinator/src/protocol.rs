@@ -179,7 +179,7 @@ pub fn write_secure<W: Write, T: Serialize>(
     writer.write_all(&seq.to_be_bytes())?;
     writer.write_all(&encrypted)?;
     writer.flush()?;
-    *sequence = sequence.checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "sequência esgotada"))?;
+    *sequence = (*sequence).checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "sequência esgotada"))?;
     Ok(())
 }
 
@@ -207,7 +207,7 @@ pub fn read_secure<R: Read, T: DeserializeOwned>(
         return Err(io::Error::new(io::ErrorKind::InvalidData, "autenticação AES-GCM falhou"));
     }
     let message = serde_json::from_slice(&plaintext).map_err(invalid_data)?;
-    *expected_sequence = expected_sequence.checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "sequência esgotada"))?;
+    *expected_sequence = (*expected_sequence).checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "sequência esgotada"))?;
     Ok(message)
 }
 
