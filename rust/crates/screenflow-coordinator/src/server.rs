@@ -26,13 +26,15 @@ const UDP_POLL: Duration = Duration::from_millis(100);
 pub struct CoordinatorOptions {
     pub tcp_bind: SocketAddr,
     pub udp_bind: SocketAddr,
+    /// IP público anunciado aos clientes; obrigatório se udp_bind for um endereço curinga.
+    pub udp_advertise_ip: Option<IpAddr>,
     /// Token compartilhado pelos clientes. Exigimos 20 bytes ou mais.
     pub token: String,
 }
 
 impl CoordinatorOptions {
     pub fn new(tcp_bind: SocketAddr, udp_bind: SocketAddr, token: impl Into<String>) -> Self {
-        Self { tcp_bind, udp_bind, token: token.into() }
+        Self { tcp_bind, udp_bind, udp_advertise_ip: None, token: token.into() }
     }
 }
 
@@ -116,7 +118,12 @@ impl CoordinatorServer {
         listener.set_nonblocking(true)?;
         let udp_socket = Arc::new(UdpSocket::bind(options.udp_bind)?);
         udp_socket.set_read_timeout(Some(UDP_POLL))?;
-        let udp_endpoint = udp_socket.local_addr()?;
+        let udp_bound = udp_socket.local_addr()?;
+        let advertised_ip = options.udp_advertise_ip.unwrap_or(udp_bound.ip());
+        if advertised_ip.is_unspecified() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "informe udp_advertise_ip: o IP público anunciado não pode ser curinga"));
+        }
+        let udp_endpoint = SocketAddr::new(advertised_ip, udp_bound.port());
         Ok(Arc::new(Self {
             listener,
             udp_socket,
@@ -203,7 +210,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, remote: SocketAddr, shared: Arc<Shared>) -> io::Result<()> {
+fn handle_connection(mut stream: TcpStream, _remote: SocketAddr, shared: Arc<Shared>) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(TCP_READ_TIMEOUT))?;
     stream.set_write_timeout(Some(TCP_WRITE_TIMEOUT))?;
@@ -270,7 +277,7 @@ fn handle_connection(mut stream: TcpStream, remote: SocketAddr, shared: Arc<Shar
     let welcome = ServerMessage::Welcome {
         peer_id: peer.id,
         udp_cookie: b64::encode(cookie),
-        udp_endpoint: observed_udp_endpoint(remote, shared.udp_endpoint.port()).to_string(),
+        udp_endpoint: shared.udp_endpoint.to_string(),
         peers: existing.iter().map(|p| p.snapshot()).collect(),
     };
     if let Err(error) = peer.send(&welcome) {
@@ -446,14 +453,6 @@ fn clean_name(name: &str) -> String {
     name.chars().filter(|c| !c.is_control()).take(48).collect::<String>().trim().to_string()
 }
 
-fn observed_udp_endpoint(remote: SocketAddr, udp_port: u16) -> SocketAddr {
-    let ip = match remote.ip() {
-        IpAddr::V6(address) => address.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(address)),
-        address => address,
-    };
-    SocketAddr::new(ip, udp_port)
-}
-
 fn directional_transcript(transcript: &[u8], direction: &[u8]) -> Vec<u8> {
     let mut result = Vec::with_capacity(transcript.len() + 40);
     result.extend_from_slice(transcript);
@@ -477,12 +476,6 @@ fn epoch_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn udp_endpoint_uses_the_remote_address_not_the_wildcard_bind() {
-        let remote: SocketAddr = "[::ffff:203.0.113.9]:41000".parse().unwrap();
-        assert_eq!(observed_udp_endpoint(remote, 47821), "203.0.113.9:47821".parse().unwrap());
-    }
 
     #[test]
     fn cleans_candidates_and_names() {
