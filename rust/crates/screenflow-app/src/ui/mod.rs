@@ -2,6 +2,7 @@
 
 pub mod avatar;
 pub mod fonts;
+pub mod form;
 pub mod logo;
 mod logo_paths;
 pub mod paint;

@@ -128,6 +128,8 @@ pub struct Model {
     pub voice: Option<VoiceDock>,
     /// A conversa aberta no centro (canal ou mensagem direta) e a coluna dos membros.
     pub chat: ChatView,
+    /// A janela de Configurações (fechada até o botão da engrenagem).
+    pub settings: crate::pages::settings::SettingsView,
 }
 
 /// A conversa aberta (`ConversationCard`) e a coluna dos membros (`PeopleCard`).

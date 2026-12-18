@@ -7,6 +7,8 @@ use crate::shell::{Action, Shell};
 use crate::theme::{Mode, Theme, tokens};
 use crate::demo;
 use crate::model::{Message, Model};
+use crate::pages::settings::{self, Nav, SettingsAction};
+use screenflow_settings::settings::SettingsStore;
 use egui::{CursorIcon, Pos2, Rect, ResizeDirection, ViewportCommand};
 
 pub fn run() -> Result<(), String> {
@@ -27,12 +29,57 @@ pub fn run() -> Result<(), String> {
 struct Desktop {
     shell: Shell,
     model: Model,
+    /// O `settings.json` de sempre (o mesmo da versão em C#).
+    store: SettingsStore,
+    images: settings::Images,
+    machine: String,
 }
 
 impl Desktop {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let shell = Shell::new(&cc.egui_ctx, Theme::new(Mode::Dark, None), crate::ui::fonts::system_icons());
-        Desktop { shell, model: demo::model() }
+        let store = SettingsStore::open_default();
+        let mode = if store.current.theme == 1 { Mode::Light } else { Mode::Dark };
+        let theme = Theme::new(mode, store.current.color_theme.as_deref());
+        let shell = Shell::new(&cc.egui_ctx, theme, crate::ui::fonts::system_icons());
+        let mut model = demo::model();
+        model.me.name = store.current.device_name.clone();
+        Desktop { shell, model, store, images: settings::Images::default(), machine: screenflow_settings::dotnet::machine_name() }
+    }
+
+    fn settings_action(&mut self, ctx: &egui::Context, action: SettingsAction) {
+        match action {
+            SettingsAction::Close => self.model.settings.open = false,
+            SettingsAction::Save(settings) => {
+                self.store.current = *settings;
+                match self.store.save() {
+                    Ok(()) => {
+                        self.model.settings.saved_text = format!("Salvo às {}", now_hh_mm());
+                        self.model.me.name = self.store.current.device_name.clone();
+                    }
+                    Err(error) => {
+                        screenflow_room::log::warn(&format!("Não deu para salvar as configurações: {error}"));
+                        self.model.settings.saved_text = "Não deu para salvar".into();
+                    }
+                }
+            }
+            SettingsAction::Warning(text) => self.model.settings.saved_text = text,
+            SettingsAction::Appearance { light, color } => {
+                let mode = if light { Mode::Light } else { Mode::Dark };
+                self.shell.set_theme(ctx, Theme::new(mode, color.as_deref()));
+                // Como na 1.8.5: o tema e a cor gravam na hora, sem esperar o "Salvar alterações".
+                self.store.current.theme = i32::from(light);
+                self.store.current.color_theme = color;
+                if let Err(error) = self.store.save() {
+                    screenflow_room::log::warn(&format!("Não deu para salvar o tema: {error}"));
+                }
+            }
+            // Ainda não passados para a versão em Rust: não fazem nada em vez de fingir.
+            SettingsAction::AutoConfigure
+            | SettingsAction::ChoosePhoto
+            | SettingsAction::RemovePhoto
+            | SettingsAction::OpenPresence
+            | SettingsAction::OpenTransmit => {}
+        }
     }
 
     fn handle(&mut self, ctx: &egui::Context) {
@@ -55,6 +102,10 @@ impl Desktop {
                     for server in &mut self.model.servers {
                         server.selected = server.id == id;
                     }
+                }
+                Action::OpenSettings => {
+                    let machine = self.machine.clone();
+                    self.model.settings.open_with(&self.store.current, Nav::Stream, &machine);
                 }
                 Action::ToggleMute => self.model.me.muted = !self.model.me.muted,
                 Action::ToggleDeafen => self.model.me.deafened = !self.model.me.deafened,
@@ -101,8 +152,21 @@ impl eframe::App for Desktop {
                 }
             }
         });
+        if self.model.settings.open {
+            let view = &mut self.model.settings;
+            let images = &mut self.images;
+            let actions = self.shell.overlay(ui, |ui, theme, gradients| settings::show(ui, theme, gradients, images, view));
+            for action in actions {
+                self.settings_action(&ctx, action);
+            }
+        }
         self.handle(&ctx);
     }
+}
+
+/// A hora local "HH:mm" (o "Salvo às" da 1.8.5).
+fn now_hh_mm() -> String {
+    chrono::Local::now().format("%H:%M").to_string()
 }
 
 /// As bordas que redimensionam a janela sem moldura (`ResizeBorderThickness="6"`).

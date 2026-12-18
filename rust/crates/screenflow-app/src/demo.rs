@@ -49,6 +49,7 @@ pub fn model() -> Model {
         server: server_view(),
         voice: None,
         chat: chat(),
+        settings: Default::default(),
     }
 }
 

@@ -3,7 +3,9 @@
 
 use crate::shell::Shell;
 use crate::theme::{Mode, Theme};
+use crate::pages::settings::Nav;
 use crate::{demo, snapshot};
+use screenflow_settings::settings::AppSettings;
 use std::path::Path;
 
 /// Salva uma imagem do egui em PNG.
@@ -21,14 +23,18 @@ struct Scene {
     color: Option<&'static str>,
     /// Abre a sala da rede (canais e chat) em vez do Início, com a voz conectada.
     server: bool,
+    /// Abre as Configurações por cima (na aba Transmissão).
+    settings: bool,
 }
 
-const SCENES: [Scene; 5] = [
-    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, server: false },
-    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, server: false },
-    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), server: false },
-    Scene { name: "04-chat-da-rede", mode: Mode::Dark, color: None, server: true },
-    Scene { name: "05-chat-tema-claro", mode: Mode::Light, color: None, server: true },
+const SCENES: [Scene; 7] = [
+    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, server: false, settings: false },
+    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, server: false, settings: false },
+    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), server: false, settings: false },
+    Scene { name: "04-chat-da-rede", mode: Mode::Dark, color: None, server: true, settings: false },
+    Scene { name: "05-chat-tema-claro", mode: Mode::Light, color: None, server: true, settings: false },
+    Scene { name: "06-configuracoes", mode: Mode::Dark, color: None, server: false, settings: true },
+    Scene { name: "07-configuracoes-perfil", mode: Mode::Light, color: None, server: false, settings: true },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
@@ -45,6 +51,13 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
                 room.selected = true;
             }
         }
+        let mut images = crate::pages::settings::Images::default();
+        if scene.settings {
+            let nav = if scene.mode == Mode::Light { Nav::Profile } else { Nav::Stream };
+            let mut current = AppSettings::with_machine_name("PC-SALA");
+            current.theme = i32::from(scene.mode == Mode::Light);
+            model.settings.open_with(&current, nav, "PC-SALA");
+        }
         let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| {
             shell.show(ui, &mut model, |ui, theme, gradients, model| {
                 if model.showing_direct {
@@ -52,7 +65,10 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
                 } else {
                     crate::pages::chat::show(ui, theme, gradients, &mut model.chat);
                 }
-            })
+            });
+            if model.settings.open {
+                shell.overlay(ui, |ui, theme, gradients| crate::pages::settings::show(ui, theme, gradients, &mut images, &mut model.settings));
+            }
         });
         save_png(&image, &dir.join(format!("{}.png", scene.name)))?;
     }

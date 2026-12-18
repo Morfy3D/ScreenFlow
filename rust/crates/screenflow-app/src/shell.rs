@@ -84,6 +84,11 @@ impl Shell {
         });
     }
 
+    /// Desenha uma janela por cima de tudo (as Configurações) com o tema e os degradês da moldura. Chame depois de `show`.
+    pub fn overlay<R>(&mut self, root: &mut Ui, body: impl FnOnce(&mut Ui, &Theme, &mut Gradients) -> R) -> R {
+        body(root, &self.theme, &mut self.gradients)
+    }
+
     fn background(&mut self, ui: &Ui, rect: Rect) {
         let painter = ui.painter();
         self.gradients.fill(painter, &self.theme, "WindowGradient", rect, 0.0);
