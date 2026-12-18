@@ -89,13 +89,22 @@ if [[ ! -x "$PUBLISHED_BINARY" ]]; then
   fi
 
   if (( HAS_NET10 == 0 )); then
-    log "Instalando o .NET 10 SDK em $DOTNET_DIR para compilar a publicação Linux."
-    install -d -m 0755 "$DOTNET_DIR"
-    curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install-screenflow.sh
-    bash /tmp/dotnet-install-screenflow.sh --channel 10.0 --architecture x64 --install-dir "$DOTNET_DIR"
-    export DOTNET_ROOT="$DOTNET_DIR"
-    export PATH="$DOTNET_DIR:$PATH"
-    DOTNET_CMD="$DOTNET_DIR/dotnet"
+    if [[ -r /etc/os-release ]] && . /etc/os-release && [[ "${ID:-}" == "ubuntu" ]] && command -v apt-get >/dev/null 2>&1; then
+      log "Instalando o .NET 10 SDK pelo repositório oficial do Ubuntu."
+      apt-get update
+      if apt-get install -y dotnet-sdk-10.0; then
+        DOTNET_CMD="$(command -v dotnet || true)"
+      fi
+    fi
+    if [[ -z "$DOTNET_CMD" ]] || ! "$DOTNET_CMD" --list-sdks 2>/dev/null | grep -Eq '^10\\.'; then
+      log "Instalando o .NET 10 SDK em $DOTNET_DIR pelo instalador oficial como alternativa."
+      install -d -m 0755 "$DOTNET_DIR"
+      curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install-screenflow.sh
+      bash /tmp/dotnet-install-screenflow.sh --channel 10.0 --architecture x64 --install-dir "$DOTNET_DIR"
+      export DOTNET_ROOT="$DOTNET_DIR"
+      export PATH="$DOTNET_DIR:$PATH"
+      DOTNET_CMD="$DOTNET_DIR/dotnet"
+    fi
   fi
 
   [[ -x "$DOTNET_CMD" ]] || die "Não consegui localizar o SDK .NET 10."
