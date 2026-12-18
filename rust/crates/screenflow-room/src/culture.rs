@@ -17,6 +17,21 @@ fn collator() -> &'static CollatorBorrowed<'static> {
     })
 }
 
+fn collator_with_case() -> &'static CollatorBorrowed<'static> {
+    static COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
+    COLLATOR.get_or_init(|| {
+        let mut options = CollatorOptions::default();
+        options.strength = Some(Strength::Tertiary);
+        CollatorBorrowed::try_new(locale!("pt-BR").into(), options).expect("dados do ICU embutidos")
+    })
+}
+
+/// Como o `CurrentCulture` do .NET em pt-BR (o `OrderBy` de textos): as letras primeiro, maiúscula e minúscula só
+/// desempatam ("a" antes de "A", e os dois antes de "b").
+pub fn compare(a: &str, b: &str) -> Ordering {
+    collator_with_case().compare(a, b)
+}
+
 pub fn compare_ignore_case(a: &str, b: &str) -> Ordering {
     collator().compare(a, b)
 }

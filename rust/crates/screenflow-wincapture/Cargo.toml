@@ -12,6 +12,8 @@ screenflow-room = { path = "../screenflow-room" }
 # O resto só existe no Windows.
 [target.'cfg(windows)'.dependencies]
 screenflow-ffmpeg = { path = "../screenflow-ffmpeg" }
+screenflow-protocol = { path = "../screenflow-protocol" }
+screenflow-session = { path = "../screenflow-session" }
 windows = { version = "0.62", features = [
     "Foundation",
     "Graphics",

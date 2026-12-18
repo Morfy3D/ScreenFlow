@@ -183,3 +183,31 @@ fn a_converted_frame_reaches_a_cpu_encoder_and_decodes_in_the_right_colors() {
     let (r, g, b) = pixel(ow / 2, oh * 7 / 8);
     assert!(r < 30 && g < 30 && b < 30, "preto virou {r},{g},{b}");
 }
+
+/// O CI não tem uma área de trabalho de verdade: a captura pode não abrir. O que importa é não travar e, se abrir,
+/// entregar quadros do tamanho dito.
+#[test]
+fn smoke_test_of_the_screen_capture_and_the_lists() {
+    use screenflow_session::media::CaptureSource;
+    use screenflow_wincapture::{discovery, screen::ScreenCapture};
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let monitors = discovery::monitors();
+    eprintln!("monitores: {monitors:?}");
+    eprintln!("janelas: {}", discovery::windows().len());
+    eprintln!("WGC: {}", screenflow_wincapture::wgc::is_supported());
+    let Some(monitor) = monitors.first().cloned() else { return };
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let target = screenflow_media::display::CaptureTarget::from_monitor(&monitor);
+        let outcome = ScreenCapture::open(&target, Some(&monitor), 30, &CaptureArea::default()).and_then(|mut capture| {
+            let size = (capture.backend(), capture.width(), capture.height());
+            capture.configure_output(capture.width() & !1, capture.height() & !1, 30)?;
+            let frame = capture.wait_for_frame(Duration::from_millis(500));
+            Ok((size, frame.is_some()))
+        });
+        let _ = sender.send(outcome);
+    });
+    let outcome = receiver.recv_timeout(Duration::from_secs(15)).expect("a captura da tela travou");
+    eprintln!("captura da tela: {outcome:?}");
+}

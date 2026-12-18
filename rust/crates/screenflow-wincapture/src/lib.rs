@@ -5,6 +5,7 @@
 //!
 //! Fora do Windows só o [`plan`] existe.
 
+pub mod names;
 pub mod plan;
 
 #[cfg(windows)]
@@ -13,3 +14,15 @@ pub mod convert;
 pub mod crop;
 #[cfg(windows)]
 pub mod gpu;
+#[cfg(windows)]
+pub mod dxgi;
+#[cfg(windows)]
+pub mod source;
+#[cfg(windows)]
+pub mod wgc;
+#[cfg(windows)]
+pub mod discovery;
+#[cfg(windows)]
+pub mod multi;
+#[cfg(windows)]
+pub mod screen;

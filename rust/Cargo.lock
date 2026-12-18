@@ -1392,7 +1392,9 @@ version = "0.1.0"
 dependencies = [
  "screenflow-ffmpeg",
  "screenflow-media",
+ "screenflow-protocol",
  "screenflow-room",
+ "screenflow-session",
  "windows",
  "windows-core",
 ]
