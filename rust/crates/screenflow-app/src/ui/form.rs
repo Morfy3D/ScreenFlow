@@ -7,7 +7,7 @@ use super::paint::Gradients;
 use super::widgets::{self, solid};
 use crate::theme::{Theme, tokens};
 use egui::epaint::RectShape;
-use egui::{Align2, Color32, Id, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Align2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 
 /// O espaço depois de um controle (`FieldGap`).
 pub const FIELD_GAP: f32 = 14.0;
@@ -246,4 +246,113 @@ pub fn labeled_field_at(ui: &mut Ui, theme: &Theme, rect: Rect, title: &str, val
 pub fn labeled_combo_at(ui: &mut Ui, theme: &Theme, rect: Rect, title: &str, id: &str, selected: usize, options: &[String]) -> Option<usize> {
     widgets::text(ui, rect.min, Align2::LEFT_TOP, title, font(13.0, Weight::SemiBold), solid(theme, "Text"));
     combo_at(ui, theme, Rect::from_min_size(pos2(rect.min.x, rect.min.y + 23.0), vec2(rect.width(), tokens::CONTROL_HEIGHT)), id, selected, options)
+}
+
+/// O título de um controle com o valor à direita (o `DockPanel` do rótulo e da legenda, com 6 embaixo).
+pub fn value_row(ui: &mut Ui, theme: &Theme, title: &str, value: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
+    widgets::text(ui, pos2(rect.min.x, rect.center().y), Align2::LEFT_CENTER, title, font(13.0, Weight::SemiBold), solid(theme, "Text"));
+    widgets::text(ui, pos2(rect.max.x, rect.center().y), Align2::RIGHT_CENTER, value, font(tokens::FONT_SIZE_CAPTION, Weight::Regular), solid(theme, "TextSubtle"));
+    ui.add_space(6.0);
+}
+
+/// O controle deslizante (`Slider`): 24 de altura, trilho de 4 com o degradê até a bolinha branca de 16. Arrastar ou clicar
+/// muda o valor, que anda de `step` em `step`. Devolve a resposta (para saber quando a pessoa soltou).
+pub fn slider(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, value: &mut f64, range: (f64, f64, f64), bottom: f32) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let response = slider_at(ui, theme, gradients, rect, value, range, 1.0);
+    ui.add_space(bottom);
+    response
+}
+
+/// O controle deslizante numa caixa já calculada; `opacity` apaga o trilho (o mudo do mixer).
+pub fn slider_at(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, value: &mut f64, (min, max, step): (f64, f64, f64), opacity: f32) -> egui::Response {
+    let response = ui.interact(rect, ui.scope_id().with(("deslizante", rect.min.x as i32, rect.min.y as i32)), Sense::click_and_drag());
+    let track = Rect::from_min_max(pos2(rect.min.x + 8.0, rect.center().y - 2.0), pos2(rect.max.x - 8.0, rect.center().y + 2.0));
+    if let Some(pointer) = response.interact_pointer_pos()
+        && (response.dragged() || response.clicked())
+    {
+        let fraction = ((pointer.x - track.min.x) / track.width()).clamp(0.0, 1.0) as f64;
+        *value = snap(min + fraction * (max - min), min, max, step);
+    }
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let fraction = if max > min { ((*value - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let x = track.min.x + track.width() * fraction;
+    ui.painter().rect_filled(track, 2.0, solid(theme, "BorderStrong").gamma_multiply(opacity));
+    if x > track.min.x {
+        gradients.fill(ui.painter(), theme, "AccentGradient", Rect::from_min_max(track.min, pos2(x, track.max.y)), 2.0);
+    }
+    let knob = pos2(x, rect.center().y);
+    ui.painter().add(Shape::Rect(RectShape::filled(Rect::from_center_size(knob, vec2(16.0, 16.0)), 8.0, solid(theme, "Accent").gamma_multiply(0.7)).with_blur_width(10.0)));
+    ui.painter().circle(knob, 7.0, Color32::WHITE, Stroke::new(2.0, solid(theme, "Accent")));
+    response
+}
+
+/// O valor no passo mais perto, dentro da faixa.
+pub fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
+    let stepped = if step > 0.0 { min + ((value - min) / step).round() * step } else { value };
+    stepped.clamp(min, max)
+}
+
+/// Uma tecla desenhada (`KeyCap`): `SurfaceRaised`, borda mais grossa embaixo, letra mono 12. Devolve a largura usada.
+pub fn key_cap(ui: &Ui, theme: &Theme, left: Pos2, height: f32, text: &str) -> f32 {
+    // Os símbolos (⏯ ⏭) não existem na fonte mono do egui: vão na fonte do texto, que cai na de emoji do Windows.
+    let mono = if text.is_ascii() || text.chars().all(|c| ('\u{2190}'..='\u{21FF}').contains(&c)) { egui::FontId::monospace(12.0) } else { font(12.0, Weight::Regular) };
+    let width = (widgets::text_width(ui, text, mono.clone()) + 16.0).max(30.0);
+    let rect = Rect::from_min_size(left, vec2(width, height));
+    ui.painter().rect_filled(rect, 6.0, solid(theme, "BorderStrong"));
+    ui.painter().rect_filled(Rect::from_min_max(rect.min + vec2(1.0, 1.0), rect.max - vec2(1.0, 2.0)), 5.0, solid(theme, "SurfaceRaised"));
+    ui.painter().text(rect.center() - vec2(0.0, 0.5), Align2::CENTER_CENTER, text, mono, solid(theme, "Text"));
+    width + 6.0
+}
+
+/// Um botão com texto ao lado de uma legenda à direita (`MinHeight 34`, `MinWidth 172`), como o "Testar microfone": a
+/// legenda quebra na largura que sobra. Devolve o clique do botão.
+pub fn caption_with_button(ui: &mut Ui, theme: &Theme, caption: &str, button: &str, glyph: Option<&str>, bottom: f32) -> egui::Response {
+    let width = ui.available_width();
+    let button_w = (widgets::text_width(ui, button, font(14.0, Weight::SemiBold)) + 28.0 + if glyph.is_some() { 22.0 } else { 0.0 }).max(172.0);
+    let text_w = width - button_w - 12.0;
+    let galley = ui.fonts_mut(|f| {
+        let mut job = egui::text::LayoutJob::simple(caption.to_string(), font(tokens::FONT_SIZE_CAPTION, Weight::Regular), solid(theme, "TextSubtle"), text_w);
+        for section in &mut job.sections {
+            section.format.line_height = Some(17.0);
+        }
+        f.layout_job(job)
+    });
+    let height = galley.size().y.max(34.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter().galley(pos2(rect.min.x, rect.center().y - galley.size().y / 2.0), galley, solid(theme, "TextSubtle"));
+    let b = Rect::from_min_size(pos2(rect.max.x - button_w, rect.center().y - 17.0), vec2(button_w, 34.0));
+    let response = icon_text_button(ui, theme, b, glyph, button);
+    ui.add_space(bottom);
+    response
+}
+
+/// Um botão comum com um ícone opcional antes do texto, centralizados.
+pub fn icon_text_button(ui: &mut Ui, theme: &Theme, rect: Rect, glyph: Option<&str>, label: &str) -> egui::Response {
+    let response = widgets::button(ui, theme, rect, "", 14.0);
+    let ink = solid(theme, "Text");
+    let text_w = widgets::text_width(ui, label, font(14.0, Weight::SemiBold));
+    let total = text_w + if glyph.is_some() { 22.0 } else { 0.0 };
+    let mut x = rect.center().x - total / 2.0;
+    if let Some(g) = glyph {
+        ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, g, icon(14.0), ink);
+        x += 22.0;
+    }
+    ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, font(14.0, Weight::SemiBold), ink);
+    response
+}
+
+/// Uma lista de escolher com o botão de procurar de novo à direita (o microfone e a saída da voz). Devolve a escolha e
+/// se o botão foi clicado.
+pub fn combo_with_refresh(ui: &mut Ui, theme: &Theme, id: &str, selected: usize, options: &[String], tooltip: &str) -> (Option<usize>, bool) {
+    let width = ui.available_width();
+    let (row, _) = ui.allocate_exact_size(vec2(width, tokens::CONTROL_HEIGHT), Sense::hover());
+    let picked = combo_at(ui, theme, Rect::from_min_max(row.min, pos2(row.max.x - 44.0, row.max.y)), id, selected, options);
+    let button = Rect::from_min_size(pos2(row.max.x - 36.0, row.center().y - 18.0), vec2(36.0, 36.0));
+    let refresh = widgets::icon_button(ui, theme, button, "\u{E72C}", 14.0, tooltip).clicked();
+    ui.add_space(FIELD_GAP);
+    (picked, refresh)
 }

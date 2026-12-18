@@ -50,6 +50,13 @@ impl Desktop {
         match action {
             SettingsAction::Close => self.model.settings.open = false,
             SettingsAction::Save(settings) => {
+                let start = self.model.settings.start_with_windows;
+                if start != crate::startup_win::is_enabled()
+                    && let Some(problem) = crate::startup_win::set(start)
+                {
+                    self.model.settings.start_with_windows = !start;
+                    self.model.settings.saved_text = problem;
+                }
                 self.store.current = *settings;
                 match self.store.save() {
                     Ok(()) => {
@@ -73,12 +80,29 @@ impl Desktop {
                     screenflow_room::log::warn(&format!("Não deu para salvar o tema: {error}"));
                 }
             }
+            SettingsAction::Mixer(mixer) => {
+                // O mixer vale e grava na hora (o `MixerPanel`), sem esperar "Salvar alterações".
+                self.store.current.mixer = mixer;
+                if let Err(error) = self.store.save() {
+                    screenflow_room::log::warn(&format!("Não deu para guardar o mixer: {error}"));
+                }
+            }
+            SettingsAction::RefreshMicrophones => self.model.settings.microphones = microphones(),
+            SettingsAction::RefreshSpeakers => self.model.settings.speakers = speakers(),
             // Ainda não passados para a versão em Rust: não fazem nada em vez de fingir.
             SettingsAction::AutoConfigure
             | SettingsAction::ChoosePhoto
             | SettingsAction::RemovePhoto
             | SettingsAction::OpenPresence
-            | SettingsAction::OpenTransmit => {}
+            | SettingsAction::OpenTransmit
+            | SettingsAction::MicTest
+            | SettingsAction::MicMonitor
+            | SettingsAction::Archive(_)
+            | SettingsAction::ArchiveChoose
+            | SettingsAction::ArchiveDrive
+            | SettingsAction::ArchiveOpen
+            | SettingsAction::PrivateCreate { .. }
+            | SettingsAction::PrivateJoin(_) => {}
         }
     }
 
@@ -105,7 +129,11 @@ impl Desktop {
                 }
                 Action::OpenSettings => {
                     let machine = self.machine.clone();
-                    self.model.settings.open_with(&self.store.current, Nav::Stream, &machine);
+                    let view = &mut self.model.settings;
+                    view.open_with(&self.store.current, Nav::Stream, &machine);
+                    view.start_with_windows = crate::startup_win::is_enabled();
+                    view.microphones = microphones();
+                    view.speakers = speakers();
                 }
                 Action::ToggleMute => self.model.me.muted = !self.model.me.muted,
                 Action::ToggleDeafen => self.model.me.deafened = !self.model.me.deafened,
@@ -162,6 +190,14 @@ impl eframe::App for Desktop {
         }
         self.handle(&ctx);
     }
+}
+
+fn microphones() -> Vec<settings::Device> {
+    screenflow_winaudio::devices::microphones().into_iter().map(|d| settings::Device { id: d.id, name: d.name }).collect()
+}
+
+fn speakers() -> Vec<settings::Device> {
+    screenflow_winaudio::devices::speakers().into_iter().map(|d| settings::Device { id: d.id, name: d.name }).collect()
 }
 
 /// A hora local "HH:mm" (o "Salvo às" da 1.8.5).

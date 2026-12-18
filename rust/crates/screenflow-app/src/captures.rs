@@ -23,18 +23,20 @@ struct Scene {
     color: Option<&'static str>,
     /// Abre a sala da rede (canais e chat) em vez do Início, com a voz conectada.
     server: bool,
-    /// Abre as Configurações por cima (na aba Transmissão).
-    settings: bool,
+    /// Abre as Configurações por cima, no item dado.
+    settings: Option<Nav>,
 }
 
-const SCENES: [Scene; 7] = [
-    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, server: false, settings: false },
-    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, server: false, settings: false },
-    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), server: false, settings: false },
-    Scene { name: "04-chat-da-rede", mode: Mode::Dark, color: None, server: true, settings: false },
-    Scene { name: "05-chat-tema-claro", mode: Mode::Light, color: None, server: true, settings: false },
-    Scene { name: "06-configuracoes", mode: Mode::Dark, color: None, server: false, settings: true },
-    Scene { name: "07-configuracoes-perfil", mode: Mode::Light, color: None, server: false, settings: true },
+const SCENES: [Scene; 9] = [
+    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, server: false, settings: None },
+    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, server: false, settings: None },
+    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), server: false, settings: None },
+    Scene { name: "04-chat-da-rede", mode: Mode::Dark, color: None, server: true, settings: None },
+    Scene { name: "05-chat-tema-claro", mode: Mode::Light, color: None, server: true, settings: None },
+    Scene { name: "06-configuracoes", mode: Mode::Dark, color: None, server: false, settings: Some(Nav::Stream) },
+    Scene { name: "07-configuracoes-perfil", mode: Mode::Light, color: None, server: false, settings: Some(Nav::Profile) },
+    Scene { name: "08-configuracoes-voz", mode: Mode::Dark, color: None, server: false, settings: Some(Nav::Voice) },
+    Scene { name: "09-configuracoes-player", mode: Mode::Dark, color: Some("azul"), server: false, settings: Some(Nav::Player) },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
@@ -52,10 +54,10 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
             }
         }
         let mut images = crate::pages::settings::Images::default();
-        if scene.settings {
-            let nav = if scene.mode == Mode::Light { Nav::Profile } else { Nav::Stream };
+        if let Some(nav) = scene.settings {
             let mut current = AppSettings::with_machine_name("PC-SALA");
             current.theme = i32::from(scene.mode == Mode::Light);
+            current.color_theme = scene.color.map(String::from);
             model.settings.open_with(&current, nav, "PC-SALA");
         }
         let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| {

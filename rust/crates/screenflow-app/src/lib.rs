@@ -6,6 +6,8 @@ pub mod channels;
 pub mod demo;
 #[cfg(windows)]
 pub mod desktop;
+#[cfg(windows)]
+pub mod startup_win;
 pub mod model;
 pub mod pages;
 pub mod shell;

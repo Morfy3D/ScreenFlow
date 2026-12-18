@@ -2747,7 +2747,9 @@ dependencies = [
  "screenflow-media",
  "screenflow-room",
  "screenflow-settings",
+ "screenflow-winaudio",
  "tiny-skia",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

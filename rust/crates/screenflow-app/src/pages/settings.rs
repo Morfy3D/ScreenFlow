@@ -13,7 +13,7 @@ use egui::{Align2, Color32, Rect, Sense, Shape, Stroke, TextureHandle, Ui, UiBui
 use screenflow_media::audio::MUSIC_BITRATES;
 use screenflow_media::quality::{FRAME_RATES, Resolution};
 use screenflow_settings::color_themes;
-use screenflow_settings::settings::AppSettings;
+use screenflow_settings::settings::{AppSettings, AudioMixerSettings, SAME_AS_VOICE};
 
 /// Os itens da lista da esquerda (as `Tag` do XAML).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -99,6 +99,26 @@ pub enum SettingsAction {
     /// Telas que abrem fora da página de Configurações (presença, transmitir).
     OpenPresence,
     OpenTransmit,
+    RefreshMicrophones,
+    RefreshSpeakers,
+    MicTest,
+    MicMonitor,
+    /// Um volume do mixer mudou e a pessoa soltou: vale e grava na hora, sem "Salvar".
+    Mixer(AudioMixerSettings),
+    /// Liga ou desliga guardar o chat numa pasta (vale na hora, como na 1.8.5).
+    Archive(bool),
+    ArchiveChoose,
+    ArchiveDrive,
+    ArchiveOpen,
+    PrivateCreate { approved_only: bool },
+    PrivateJoin(String),
+}
+
+/// Um microfone ou saída de som da lista (o id do Windows e o nome).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
 }
 
 /// Um encoder da lista (o nome no FFmpeg e o texto).
@@ -123,6 +143,18 @@ pub struct SettingsView {
     pub auto_result: String,
     /// O nome do PC, usado quando o nome fica vazio.
     pub machine_name: String,
+    /// "Abrir o ScreenFlow junto com o Windows": vem do registro, não do `settings.json`.
+    pub start_with_windows: bool,
+    pub microphones: Vec<Device>,
+    pub speakers: Vec<Device>,
+    /// O botão da tecla de apertar para falar está esperando a tecla.
+    pub capturing_key: bool,
+    pub archive_on: bool,
+    pub archive_status: String,
+    pub archive_path: Option<String>,
+    pub private_status: String,
+    pub private_approved_only: bool,
+    pub private_invite: String,
 }
 
 impl SettingsView {
@@ -139,7 +171,14 @@ impl SettingsView {
         if self.encoders.is_empty() {
             self.encoders.push(EncoderChoice { ffmpeg_name: None, label: "Automático (o melhor disponível)".into() });
         }
-        self.auto_result = "Detecta a GPU, os codecs, o monitor e a rede e escolhe a melhor qualidade para este PC.".into();
+        self.auto_result = auto_result(current);
+        self.capturing_key = false;
+        if self.archive_status.is_empty() {
+            self.archive_status = "Desligado.".into();
+        }
+        if self.private_status.is_empty() {
+            self.private_status = "Sala aberta: todo mundo da rede do Radmin vê a sala.".into();
+        }
     }
 
     /// Confere e monta as configurações a gravar (`SaveAsync`): o PIN precisa de 4 caracteres ou ficar vazio, a bitrate
@@ -156,6 +195,89 @@ impl SettingsView {
         s.pin = (!pin.is_empty()).then(|| pin.to_string());
         Ok(s)
     }
+}
+
+/// O texto da configuração automática (`AutoResult`).
+pub fn auto_result(s: &AppSettings) -> String {
+    match &s.last_auto_config {
+        Some(when) => {
+            let Some(local) = chrono::DateTime::from_timestamp_millis(when.to_unix_ms()).map(|d| d.with_timezone(&chrono::Local)) else {
+                return "Detecta a GPU, os codecs, o monitor e a rede e escolhe a melhor qualidade para este PC.".into();
+            };
+            format!(
+                "Feita em {}: {} a {} FPS, encoder {}.",
+                local.format("%d/%m/%Y às %H:%M"),
+                s.resolution,
+                s.fps,
+                s.preferred_encoder.as_deref().unwrap_or("automático")
+            )
+        }
+        None => "Detecta a GPU, os codecs, o monitor e a rede e escolhe a melhor qualidade para este PC.".into(),
+    }
+}
+
+/// O texto da sensibilidade do microfone (`UpdateVoiceLabels`).
+pub fn sensitivity_text(value: f64) -> &'static str {
+    match value {
+        v if v < 0.25 => "Só voz alta",
+        v if v < 0.5 => "Baixa",
+        v if v < 0.75 => "Média",
+        v if v < 0.9 => "Alta",
+        _ => "Capta tudo",
+    }
+}
+
+/// O texto do volume do microfone em dB.
+pub fn gain_text(db: f64) -> String {
+    if db.abs() < 0.5 {
+        "Normal (0 dB)".into()
+    } else if db > 0.0 {
+        format!("+{db:.0} dB")
+    } else {
+        format!("{db:.0} dB")
+    }
+}
+
+/// Onde fica a marca do medidor (0 a 1): a voz vai quando passa de -30 dB menos até 30 dB pela sensibilidade.
+pub fn threshold_fraction(sensitivity: f64) -> f64 {
+    let threshold = -30.0 - sensitivity.clamp(0.0, 1.0) * 30.0;
+    ((threshold + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+/// O nome da tecla como aparece no botão (`PushToTalkKeyWatcher.Describe`).
+pub fn describe_key(key: &str) -> String {
+    match key {
+        "XButton1" => "Botão lateral 1 do mouse".into(),
+        "XButton2" => "Botão lateral 2 do mouse".into(),
+        other => other.into(),
+    }
+}
+
+/// A tecla do egui com o nome do enum `Key` do WPF que a 1.8.5 guarda (`F8`, `A`, `D1`, `Space`…). Só as que o egui
+/// reconhece; as outras ficam como estavam.
+pub fn wpf_key_name(key: egui::Key) -> Option<String> {
+    use egui::Key as K;
+    let name = key.name();
+    Some(match key {
+        K::Space => "Space".into(),
+        K::Tab => "Tab".into(),
+        K::Insert => "Insert".into(),
+        K::Delete => "Delete".into(),
+        K::Home => "Home".into(),
+        K::End => "End".into(),
+        K::PageUp => "PageUp".into(),
+        K::PageDown => "Next".into(),
+        K::Backspace => "Back".into(),
+        K::Enter => "Return".into(),
+        K::ArrowUp => "Up".into(),
+        K::ArrowDown => "Down".into(),
+        K::ArrowLeft => "Left".into(),
+        K::ArrowRight => "Right".into(),
+        _ if name.len() == 1 && name.chars().all(|c| c.is_ascii_uppercase()) => name.into(),
+        _ if name.len() == 1 && name.chars().all(|c| c.is_ascii_digit()) => format!("D{name}"),
+        _ if name.starts_with('F') && name[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => name.into(),
+        _ => return None,
+    })
 }
 
 /// A bitrate em Mbps como aparece no campo ("0.#" na cultura do PC: vírgula em pt-BR); vazio no automático.
@@ -370,6 +492,27 @@ fn settings_page(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, images: 
                 }
             });
         }
+        Tab::Player => {
+            columns(ui, stacked, |ui, column| {
+                if column == 0 {
+                    player_card(ui, theme, gradients, view);
+                } else {
+                    shortcuts_card(ui, theme);
+                }
+            });
+        }
+        Tab::Voice => {
+            columns(ui, stacked, |ui, column| {
+                if column == 0 {
+                    voice_card(ui, theme, gradients, view, actions);
+                    sticker_card(ui, theme, gradients, view);
+                } else {
+                    mixer_card(ui, theme, gradients, view, actions);
+                    archive_card(ui, theme, gradients, view, actions);
+                    private_room_card(ui, theme, gradients, view, actions);
+                }
+            });
+        }
         _ => {
             form::paragraph(ui, "Esta aba ainda está sendo passada para a versão nova do ScreenFlow.", font(tokens::FONT_SIZE_SUBTITLE, Weight::Regular), solid(theme, "TextMuted"), 22.0);
         }
@@ -482,6 +625,7 @@ fn appearance_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: 
             }
         }
         form::caption(ui, theme, "O tema e a cor valem na hora e só neste PC: cada pessoa escolhe os seus.", 16.0);
+        form::switch(ui, theme, gradients, &mut view.start_with_windows, "Abrir o ScreenFlow junto com o Windows quando ligar o PC (ele começa escondido na bandeja, perto do relógio)", 14.0);
         let d = &mut view.draft;
         form::switch(ui, theme, gradients, &mut d.minimize_to_tray, "Fechar (X) leva o ScreenFlow para a bandeja, perto do relógio (a transmissão, a voz e o chat continuam). Minimizar deixa na barra de tarefas", 14.0);
         form::switch(ui, theme, gradients, &mut d.show_window_when_session_ends, "Abrir o ScreenFlow de novo quando a transmissão acabar ou o player fechar (se ele estiver na bandeja)", 14.0);
@@ -616,6 +760,346 @@ fn access_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: &mut
     });
 }
 
+// ───────────────────────── Assistir ─────────────────────────
+
+fn player_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: &mut SettingsView) {
+    form::card(ui, theme, form::STACK_GAP, |ui| {
+        form::card_header(ui, theme, Tile::Cyan, "\u{E768}", "Player", "Como as transmissões aparecem para você.");
+        let d = &mut view.draft;
+        form::switch(ui, theme, gradients, &mut d.gpu_video_renderer, "Desenhar o vídeo direto na GPU (mais leve e com menos atraso)", 14.0);
+        form::switch(ui, theme, gradients, &mut d.show_stats_overlay, "Mostrar as estatísticas no player (F3)", 14.0);
+        form::switch(ui, theme, gradients, &mut d.system_media_controls, "Aparecer como player de mídia do Windows: no painel do volume, na tela de bloqueio e nas teclas de mídia", 6.0);
+        form::caption(ui, theme, "Mostra a música da festa (ou a transmissão), com a capa, e responde aos botões de tocar, pausar e pular do teclado e do fone. Apps que mostram o que está tocando também veem o ScreenFlow. Vale na próxima vez que o player abrir.", 0.0);
+    });
+}
+
+const SHORTCUTS: [(&[&str], &str); 6] = [
+    (&["F", "F11"], "Tela cheia (Esc sai)"),
+    (&["M"], "Tirar e voltar o som"),
+    (&["↑", "↓"], "Volume (só para você)"),
+    (&["C"], "Mostrar ou esconder a câmera"),
+    (&["F3"], "Estatísticas da conexão"),
+    (&["⏯", "⏭"], "Teclas de mídia: tocar, pausar e pular a música (quando quem transmite deixa)"),
+];
+
+fn shortcuts_card(ui: &mut Ui, theme: &Theme) {
+    form::card(ui, theme, form::STACK_GAP, |ui| {
+        form::card_header(ui, theme, Tile::Blue, "\u{E92E}", "Atalhos do player", "Funcionam com a janela do player na frente.");
+        for (i, (keys, text)) in SHORTCUTS.iter().enumerate() {
+            let width = ui.available_width();
+            let galley = ui.fonts_mut(|f| f.layout(text.to_string(), font(13.5, Weight::Regular), solid(theme, "TextMuted"), width - 120.0));
+            let height = galley.size().y.max(24.0);
+            let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            let mut x = row.min.x;
+            for key in *keys {
+                x += form::key_cap(ui, theme, pos2(x, row.center().y - 11.0), 22.0, key);
+            }
+            ui.painter().galley(pos2(row.min.x + 120.0, row.center().y - galley.size().y / 2.0), galley, solid(theme, "TextMuted"));
+            if i + 1 < SHORTCUTS.len() {
+                ui.add_space(10.0);
+            }
+        }
+    });
+}
+
+// ───────────────────────── Voz e sala ─────────────────────────
+
+/// As opções de uma lista de aparelhos: "Padrão do Windows", "Mesma da voz da chamada" (nas saídas que podem seguir a
+/// voz), os aparelhos e o escolhido que não está mais ligado (`FillSpeakers`). Devolve os valores e os textos.
+pub fn device_choices(devices: &[Device], selected: Option<&str>, follows_voice: bool, missing: &str) -> (Vec<Option<String>>, Vec<String>) {
+    let mut values = vec![None];
+    let mut labels = vec!["Padrão do Windows".to_string()];
+    if follows_voice {
+        values.push(Some(SAME_AS_VOICE.to_string()));
+        labels.push("Mesma da voz da chamada".into());
+    }
+    for device in devices {
+        values.push(Some(device.id.clone()));
+        labels.push(device.name.clone());
+    }
+    if let Some(id) = selected
+        && id != SAME_AS_VOICE
+        && devices.iter().all(|d| d.id != id)
+    {
+        values.push(Some(id.to_string()));
+        labels.push(missing.to_string());
+    }
+    (values, labels)
+}
+
+fn device_combo(ui: &mut Ui, theme: &Theme, id: &str, devices: &[Device], value: &mut Option<String>, (follows_voice, missing): (bool, &str), refresh: Option<&str>) -> bool {
+    let (values, labels) = device_choices(devices, value.as_deref(), follows_voice, missing);
+    let index = values.iter().position(|v| v == value).unwrap_or(0);
+    let (picked, refreshed) = match refresh {
+        Some(tooltip) => form::combo_with_refresh(ui, theme, id, index, &labels, tooltip),
+        None => {
+            let picked = form::combo(ui, theme, id, index, &labels);
+            ui.add_space(form::FIELD_GAP);
+            (picked, false)
+        }
+    };
+    if let Some(i) = picked {
+        *value = values[i].clone();
+    }
+    refreshed
+}
+
+fn voice_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: &mut SettingsView, actions: &mut Vec<SettingsAction>) {
+    form::card(ui, theme, form::STACK_GAP, |ui| {
+        form::card_header(ui, theme, Tile::Accent, "\u{E720}", "Voz da rede", "Microfone e som dos canais de voz da sala.");
+        form::label(ui, theme, "Microfone");
+        if device_combo(ui, theme, "microfone", &view.microphones, &mut view.draft.microphone_id, (false, "Microfone desconectado"), Some("Procurar microfones de novo")) {
+            actions.push(SettingsAction::RefreshMicrophones);
+        }
+        let d = &mut view.draft;
+        form::value_row(ui, theme, "Volume do microfone", &gain_text(d.mic_gain_db));
+        form::slider(ui, theme, gradients, &mut d.mic_gain_db, (-12.0, 24.0, 1.0), 14.0);
+        form::value_row(ui, theme, "Sensibilidade do microfone", sensitivity_text(d.voice_sensitivity));
+        form::slider(ui, theme, gradients, &mut d.voice_sensitivity, (0.0, 1.0, 0.0), 0.0);
+        // O medidor: o volume do microfone (só durante o teste) e a marca a partir da qual a voz vai.
+        ui.add_space(10.0);
+        let (meter, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
+        ui.painter().rect(meter, 5.0, solid(theme, "SurfaceSunken"), Stroke::new(1.0, solid(theme, "Border")), egui::StrokeKind::Inside);
+        let mark_x = meter.min.x + (threshold_fraction(d.voice_sensitivity) as f32 * meter.width() - 1.5).max(0.0);
+        let mark = Rect::from_min_size(pos2(mark_x, meter.min.y - 4.0), vec2(3.0, 18.0));
+        ui.painter().rect_filled(mark, 1.5, solid(theme, "Text"));
+        ui.interact(mark.expand(3.0), ui.scope_id().with("marca"), Sense::hover()).on_hover_text("A voz só vai pela rede quando passa desta marca.");
+        ui.add_space(10.0);
+        if form::caption_with_button(ui, theme, "Fale normalmente: a barra precisa passar da marca para a sua voz ir. Se não passar, puxe a sensibilidade para a direita.", "Testar microfone", None, form::FIELD_GAP).clicked() {
+            actions.push(SettingsAction::MicTest);
+        }
+        if form::caption_with_button(ui, theme, "Toca o seu microfone no fone, para você ouvir como a sua voz está saindo.", "Ouvir meu microfone", Some("\u{E7F6}"), form::FIELD_GAP).clicked() {
+            actions.push(SettingsAction::MicMonitor);
+        }
+        form::switch(ui, theme, gradients, &mut d.voice_auto_gain, "Ajustar o volume do microfone sozinho (a sua voz chega no nível de uma chamada, sem estourar)", 8.0);
+        form::switch(ui, theme, gradients, &mut d.voice_noise_suppression, "Cancelar ruído do microfone (teclado, ventilador, barulho de fundo; usa um pouco de CPU)", 8.0);
+        form::switch(ui, theme, gradients, &mut d.voice_leveler, "Igualar o volume de quem fala (quem chega baixo, ou numa versão antiga, sobe um pouco)", 8.0);
+        form::caption(ui, theme, "O volume da voz de todo mundo fica no Mixer, ao lado. Para mudar o volume de uma pessoa só, clique com o botão direito nela na Sala da rede.", 14.0);
+        form::label(ui, theme, "Saída do som da voz");
+        if device_combo(ui, theme, "saida-voz", &view.speakers, &mut view.draft.speaker_id, (false, "Saída desconectada"), Some("Procurar saídas de som de novo")) {
+            actions.push(SettingsAction::RefreshSpeakers);
+        }
+        form::label(ui, theme, "Saída dos avisos (campainha, notificações, fim de chamada)");
+        device_combo(ui, theme, "saida-avisos", &view.speakers, &mut view.draft.notification_speaker_id, (true, "Saída desconectada"), None);
+        form::label(ui, theme, "Saída do som das transmissões");
+        device_combo(ui, theme, "saida-transmissoes", &view.speakers, &mut view.draft.stream_speaker_id, (true, "Saída desconectada"), None);
+        form::caption(ui, theme, "São três saídas independentes: a voz da chamada num fone, os avisos na caixa e as transmissões onde você quiser. Se uma saída escolhida estiver desligada (fone desconectado), o som cai na padrão do Windows. A das transmissões vale na hora, mesmo para quem já está assistindo.", 14.0);
+        let d = &mut view.draft;
+        form::switch(ui, theme, gradients, &mut d.push_to_talk, "Apertar para falar (a voz só vai enquanto a tecla está apertada, em qualquer app)", 8.0);
+        let label = if view.capturing_key { "Aperte a tecla…".to_string() } else { format!("Tecla: {}", describe_key(&d.push_to_talk_key)) };
+        if form::caption_with_button(ui, theme, "Clique no botão e aperte a tecla (ou um botão lateral do mouse) que quer usar. Esc cancela.", &label, None, 14.0).clicked() {
+            view.capturing_key = !view.capturing_key;
+        } else if view.capturing_key {
+            capture_key(ui, view);
+        }
+        let d = &mut view.draft;
+        form::switch(ui, theme, gradients, &mut d.voice_sounds, "Sons ao entrar, sair e desligar o microfone (como no Discord)", 8.0);
+        form::switch(ui, theme, gradients, &mut d.message_sounds, "Som quando chega mensagem no chat ou numa conversa privada", 0.0);
+    });
+}
+
+/// Espera a tecla de apertar para falar: a primeira tecla (ou botão lateral do mouse) vira a nova; Esc cancela.
+fn capture_key(ui: &Ui, view: &mut SettingsView) {
+    let events = ui.input(|i| i.events.clone());
+    for event in events {
+        match event {
+            egui::Event::Key { key, pressed: true, .. } => {
+                view.capturing_key = false;
+                if key != egui::Key::Escape
+                    && let Some(name) = wpf_key_name(key)
+                {
+                    view.draft.push_to_talk_key = name;
+                }
+                return;
+            }
+            egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: true, .. } => {
+                view.capturing_key = false;
+                view.draft.push_to_talk_key = "XButton1".into();
+                return;
+            }
+            egui::Event::PointerButton { button: egui::PointerButton::Extra2, pressed: true, .. } => {
+                view.capturing_key = false;
+                view.draft.push_to_talk_key = "XButton2".into();
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn sticker_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: &mut SettingsView) {
+    form::card(ui, theme, 22.0, |ui| {
+        form::card_header(ui, theme, Tile::Violet, "\u{E76E}", "Figurinhas", "Como as figurinhas aparecem no chat e o limite das que você cria.");
+        let d = &mut view.draft;
+        form::switch(ui, theme, gradients, &mut d.sticker_animate, "Animar as figurinhas no chat (desligado: anima só com o mouse em cima ou com o som tocando)", 8.0);
+        form::switch(ui, theme, gradients, &mut d.sticker_auto_play_sound, "Tocar sozinho o som das figurinhas que chegam (desligado: só quando você aperta o play)", 18.0);
+        let mut kb = d.sticker_max_kb as f64;
+        form::value_row(ui, theme, "Tamanho máximo de cada figurinha", &format!("{} KB", sticker_kb(kb)));
+        form::slider(ui, theme, gradients, &mut kb, (128.0, 1900.0, 0.0), 14.0);
+        d.sticker_max_kb = sticker_kb(kb);
+        let mut seconds = d.sticker_max_seconds as f64;
+        form::value_row(ui, theme, "Duração máxima da animação", &format!("{} s", d.sticker_max_seconds));
+        form::slider(ui, theme, gradients, &mut seconds, (1.0, 10.0, 1.0), 14.0);
+        d.sticker_max_seconds = seconds.round() as i32;
+        let mut audio = d.sticker_max_audio_seconds as f64;
+        form::value_row(ui, theme, "Duração máxima do som", &format!("{} s", d.sticker_max_audio_seconds));
+        form::slider(ui, theme, gradients, &mut audio, (1.0, 30.0, 1.0), 14.0);
+        d.sticker_max_audio_seconds = audio.round() as i32;
+        form::caption(ui, theme, "Os limites valem para as figurinhas que você cria: para caber, o criador diminui o tamanho, os quadros por segundo ou a qualidade. As que chegam abrem como vieram (até 512 px). As figurinhas e os pacotes ficam na pasta de dados do ScreenFlow, em figurinhas.", 0.0);
+    });
+}
+
+/// O tamanho máximo de 64 em 64 KB, entre 128 e 1900 (`StickerKb`).
+pub fn sticker_kb(value: f64) -> i32 {
+    (((value / 64.0).round() * 64.0) as i32).clamp(128, 1900)
+}
+
+const MIXER_ROWS: [(&str, &str, &str); 3] = [
+    ("\u{E720}", "Voz (VOIP)", "Quem fala nos canais de voz da sala."),
+    ("\u{E7F4}", "Transmissões", "O som das telas, câmeras e festas de música que você assiste."),
+    ("\u{EA8F}", "Sons do aplicativo", "Avisos, mensagens de voz e figurinhas com som."),
+];
+
+fn mixer_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: &mut SettingsView, actions: &mut Vec<SettingsAction>) {
+    form::card(ui, theme, 22.0, |ui| {
+        form::card_header(ui, theme, Tile::Violet, "\u{E767}", "Mixer", "Três volumes separados, só do ScreenFlow: um não muda os outros e o volume do Windows fica como está. Vale na hora.");
+        let mut changed = false;
+        for (i, (glyph, name, hint)) in MIXER_ROWS.iter().enumerate() {
+            let m = &mut view.draft.mixer;
+            let (percent, muted) = match i {
+                0 => (&mut m.voip_percent, &mut m.voip_muted),
+                1 => (&mut m.streams_percent, &mut m.streams_muted),
+                _ => (&mut m.app_sounds_percent, &mut m.app_sounds_muted),
+            };
+            let width = ui.available_width();
+            let middle_w = width - 40.0 - 12.0 - 12.0 - 70.0;
+            let hint_g = ui.fonts_mut(|f| f.layout(hint.to_string(), font(tokens::FONT_SIZE_CAPTION, Weight::Regular), solid(theme, "TextSubtle"), middle_w));
+            let height = 16.0 + 2.0 + hint_g.size().y + 4.0 + 24.0;
+            let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            // O mudo (`VoiceToggle`): 40 × 36, vermelho com o risco quando está sem som.
+            let mute = Rect::from_min_size(pos2(row.min.x, row.center().y - 18.0), vec2(40.0, 36.0));
+            let tip = if *muted { format!("{name}: sem som (clique para voltar)") } else { format!("Silenciar: {name}") };
+            let response = widgets::hit(ui, mute).on_hover_text(tip);
+            let (fill, ink) = if *muted {
+                (solid(theme, "DangerSoft"), solid(theme, "Danger"))
+            } else if response.hovered() {
+                (solid(theme, "SurfaceHover"), solid(theme, "Text"))
+            } else {
+                (solid(theme, "SurfaceRaised"), solid(theme, "TextMuted"))
+            };
+            ui.painter().rect(mute, 10.0, fill, Stroke::new(1.0, solid(theme, "Border")), egui::StrokeKind::Inside);
+            ui.painter().text(mute.center(), Align2::CENTER_CENTER, *glyph, icon(16.0), ink);
+            if *muted {
+                let c = mute.center();
+                ui.painter().line_segment([c + vec2(-6.5, -6.5), c + vec2(6.5, 6.5)], Stroke::new(2.2, solid(theme, "Danger")));
+            }
+            if response.clicked() {
+                *muted = !*muted;
+                changed = true;
+            }
+            let x = mute.max.x + 12.0;
+            widgets::text(ui, pos2(x, row.min.y), Align2::LEFT_TOP, name, font(13.0, Weight::SemiBold), solid(theme, "Text"));
+            ui.painter().galley(pos2(x, row.min.y + 18.0), hint_g, solid(theme, "TextSubtle"));
+            let slider = Rect::from_min_size(pos2(x, row.max.y - 24.0), vec2(middle_w, 24.0));
+            let mut value = *percent as f64;
+            let r = form::slider_at(ui, theme, gradients, slider, &mut value, (0.0, 100.0, 1.0), if *muted { 0.5 } else { 1.0 });
+            *percent = value as i32;
+            if r.drag_stopped() || r.clicked() {
+                changed = true;
+            }
+            let number = Rect::from_min_size(pos2(row.max.x - 70.0 + 12.0 - 12.0, row.center().y - 17.0), vec2(52.0, 34.0));
+            ui.painter().rect(number, 8.0, solid(theme, "SurfaceSunken"), Stroke::new(1.0, solid(theme, "BorderStrong")), egui::StrokeKind::Inside);
+            widgets::text(ui, pos2(number.max.x - 10.0, number.center().y), Align2::RIGHT_CENTER, &percent.to_string(), font(14.0, Weight::Regular), solid(theme, "Text"));
+            widgets::text(ui, pos2(number.max.x + 6.0, number.center().y), Align2::LEFT_CENTER, "%", font(tokens::FONT_SIZE_CAPTION, Weight::Regular), solid(theme, "TextSubtle"));
+            if i + 1 < MIXER_ROWS.len() {
+                ui.add_space(16.0);
+            }
+        }
+        if changed {
+            actions.push(SettingsAction::Mixer(view.draft.mixer.clone()));
+        }
+    });
+}
+
+/// O quadro de estado (`InsetCard` com a bolinha): o texto e, embaixo, um detalhe opcional.
+fn status_box(ui: &mut Ui, theme: &Theme, on: bool, text: &str, detail: Option<(&str, bool)>) {
+    let width = ui.available_width();
+    let text_w = width - 28.0 - 23.0;
+    let main = ui.fonts_mut(|f| f.layout(text.to_string(), font(13.5, Weight::Regular), solid(theme, "Text"), text_w));
+    let extra = detail.map(|(d, mono)| {
+        let f = if mono { egui::FontId::monospace(12.0) } else { font(tokens::FONT_SIZE_CAPTION, Weight::Regular) };
+        ui.fonts_mut(|fonts| fonts.layout(d.to_string(), f, solid(theme, "TextSubtle"), text_w))
+    });
+    let height = 24.0 + main.size().y + extra.as_ref().map_or(0.0, |g| 4.0 + g.size().y);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter().rect(rect, 12.0, solid(theme, "SurfaceSunken"), Stroke::new(1.0, solid(theme, "Border")), egui::StrokeKind::Inside);
+    let dot = if on { solid(theme, "Success") } else { solid(theme, "TextSubtle") };
+    ui.painter().circle_filled(pos2(rect.min.x + 14.0 + 2.0 + 4.5, rect.min.y + 12.0 + 6.0 + 4.5), 4.5, dot);
+    let x = rect.min.x + 14.0 + 23.0;
+    let main_h = main.size().y;
+    ui.painter().galley(pos2(x, rect.min.y + 12.0), main, solid(theme, "Text"));
+    if let Some(g) = extra {
+        ui.painter().galley(pos2(x, rect.min.y + 12.0 + main_h + 4.0), g, solid(theme, "TextSubtle"));
+    }
+    ui.add_space(14.0);
+}
+
+fn archive_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: &mut SettingsView, actions: &mut Vec<SettingsAction>) {
+    form::card(ui, theme, 0.0, |ui| {
+        form::card_header(ui, theme, Tile::Blue, "\u{E753}", "Guardar o chat no Google Drive", "As conversas ficam numa pasta que o Google Drive manda para a nuvem.");
+        if form::switch(ui, theme, gradients, &mut view.archive_on, "Guardar as conversas da sala (todos os canais, com as imagens)", 14.0) {
+            actions.push(SettingsAction::Archive(view.archive_on));
+        }
+        status_box(ui, theme, view.archive_on, &view.archive_status, view.archive_path.as_deref().map(|p| (p, true)));
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        let choose_w = widgets::text_width(ui, "Escolher outra pasta", font(14.0, Weight::SemiBold)) + 28.0 + 22.0;
+        let choose = Rect::from_min_size(row.min, vec2(choose_w, 34.0));
+        if form::icon_text_button(ui, theme, choose, Some("\u{E8DA}"), "Escolher outra pasta").clicked() {
+            actions.push(SettingsAction::ArchiveChoose);
+        }
+        let mut x = choose.max.x + 8.0;
+        for (label, action) in [("Voltar para o Google Drive", SettingsAction::ArchiveDrive), ("Abrir a pasta", SettingsAction::ArchiveOpen)] {
+            let w = widgets::button_width(ui, label, 14.0, 12.0);
+            if x + w > row.max.x {
+                break;
+            }
+            if widgets::ghost_button(ui, theme, Rect::from_min_size(pos2(x, row.min.y), vec2(w, 34.0)), label, 14.0).clicked() {
+                actions.push(action);
+            }
+            x += w + 8.0;
+        }
+        ui.add_space(14.0);
+        form::caption(ui, theme, "Fica uma pasta ScreenFlow Chat com um arquivo de texto por canal e por dia, mais as imagens. Precisa do Google Drive para computador instalado e conectado; sem ele, escolha qualquer pasta. Quando o ScreenFlow abre, as últimas conversas voltam da pasta. Liga e desliga na hora.", 0.0);
+    });
+    ui.add_space(22.0);
+}
+
+fn private_room_card(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, view: &mut SettingsView, actions: &mut Vec<SettingsAction>) {
+    form::card(ui, theme, form::STACK_GAP, |ui| {
+        form::card_header(ui, theme, Tile::Pink, "\u{E72E}", "Sala privada", "Só quem tem o convite vê e ouve a sala. Presença, chat, voz e imagens vão cifrados de ponta a ponta.");
+        status_box(ui, theme, false, &view.private_status, None);
+        form::switch(ui, theme, gradients, &mut view.private_approved_only, "Só participa quem eu aprovar (mesmo com o convite)", 10.0);
+        let label = "Criar sala privada";
+        let w = widgets::text_width(ui, label, font(14.0, Weight::SemiBold)) + 32.0;
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        if widgets::primary_button(ui, theme, gradients, Rect::from_min_size(row.min, vec2(w, 34.0)), label, 14.0).clicked() {
+            actions.push(SettingsAction::PrivateCreate { approved_only: view.private_approved_only });
+        }
+        ui.add_space(16.0);
+        form::label(ui, theme, "Recebeu um convite?");
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), tokens::CONTROL_HEIGHT), Sense::hover());
+        let enter_w = widgets::button_width(ui, "Entrar", 14.0, 16.0);
+        let field = Rect::from_min_max(row.min, pos2(row.max.x - enter_w - 8.0, row.max.y));
+        widgets::text_box(ui, theme, field, &mut view.private_invite, "", 14.0, vec2(14.0, 0.0)).on_hover_text("Cole aqui o código SF1-… que você recebeu");
+        let enter = Rect::from_min_size(pos2(row.max.x - enter_w, row.center().y - 17.0), vec2(enter_w, 34.0));
+        if widgets::button(ui, theme, enter, "Entrar", 14.0).clicked() && !view.private_invite.trim().is_empty() {
+            actions.push(SettingsAction::PrivateJoin(view.private_invite.trim().to_string()));
+        }
+        ui.add_space(8.0);
+        form::caption(ui, theme, "A sala privada não muda quem assiste às transmissões (isso continua pelo PIN e pela aprovação em Transmissão). Quem tem o convite consegue ler a sala até ser removido: Remover troca a chave para todo mundo que está na sala, e quem estiver offline nessa hora precisa de um convite novo. Quem está na 1.3 ou mais antiga não entra em sala privada.", 0.0);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -650,6 +1134,40 @@ mod tests {
         let built = view.build().expect("válido");
         assert_eq!(built.pin.as_deref(), Some("1234"));
         assert_eq!(built.bitrate_kbps, 0);
+    }
+
+    #[test]
+    fn voice_labels_follow_the_csharp_rules() {
+        assert_eq!(sensitivity_text(0.1), "Só voz alta");
+        assert_eq!(sensitivity_text(0.6), "Média");
+        assert_eq!(sensitivity_text(0.95), "Capta tudo");
+        assert_eq!(gain_text(0.2), "Normal (0 dB)");
+        assert_eq!(gain_text(6.0), "+6 dB");
+        assert_eq!(gain_text(-3.0), "-3 dB");
+        assert!((threshold_fraction(0.0) - 0.5).abs() < 1e-9);
+        assert!((threshold_fraction(1.0)).abs() < 1e-9);
+        assert_eq!(sticker_kb(1000.0), 1024);
+        assert_eq!(sticker_kb(10.0), 128);
+        assert_eq!(sticker_kb(5000.0), 1900);
+    }
+
+    #[test]
+    fn keys_use_the_wpf_names() {
+        assert_eq!(wpf_key_name(egui::Key::F8).as_deref(), Some("F8"));
+        assert_eq!(wpf_key_name(egui::Key::A).as_deref(), Some("A"));
+        assert_eq!(wpf_key_name(egui::Key::Num1).as_deref(), Some("D1"));
+        assert_eq!(wpf_key_name(egui::Key::Space).as_deref(), Some("Space"));
+        assert_eq!(describe_key("XButton2"), "Botão lateral 2 do mouse");
+    }
+
+    #[test]
+    fn device_lists_keep_the_missing_choice() {
+        let devices = [Device { id: "a".into(), name: "Fone".into() }];
+        let (values, labels) = device_choices(&devices, Some("b"), true, "Saída desconectada");
+        assert_eq!(labels, ["Padrão do Windows", "Mesma da voz da chamada", "Fone", "Saída desconectada"]);
+        assert_eq!(values[3].as_deref(), Some("b"));
+        let (_, labels) = device_choices(&devices, Some(SAME_AS_VOICE), true, "x");
+        assert_eq!(labels.len(), 3);
     }
 
     #[test]

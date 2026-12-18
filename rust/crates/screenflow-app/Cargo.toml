@@ -20,3 +20,5 @@ screenflow-settings = { path = "../screenflow-settings" }
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
+screenflow-winaudio = { path = "../screenflow-winaudio" }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry"] }
