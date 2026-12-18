@@ -2,6 +2,7 @@
 //! dos servidores, a coluna da esquerda (canais ou o Início com as mensagens diretas e o seu cartão) e o centro, onde
 //! abrem as telas.
 
+use crate::channels::{self, ChannelAction, DockAction};
 use crate::model::{HomeSection, Model, unread_text};
 use crate::theme::{Mode, Theme, tokens};
 use crate::ui::avatar::{self, Avatar};
@@ -34,6 +35,8 @@ pub enum Action {
     ToggleMute,
     ToggleDeafen,
     EditProfile,
+    Channel(ChannelAction),
+    Dock(DockAction),
 }
 
 /// O estado do desenho: tema, texturas e o que está aberto.
@@ -257,11 +260,16 @@ impl Shell {
         let theme = self.theme.clone();
         let theme = &theme;
         ui.painter().rect_filled(rect, 0.0, solid(theme, "PanelGlass"));
-        let dock_height = 1.0 + 8.0 + 36.0 + 8.0;
+        let voice_height = if model.voice.is_some() { channels::VOICE_DOCK_HEIGHT } else { 0.0 };
+        let dock_height = 1.0 + 8.0 + voice_height + 36.0 + 8.0;
         let dock = Rect::from_min_max(pos2(rect.min.x, rect.max.y - dock_height), rect.max);
         let list = Rect::from_min_max(rect.min, pos2(rect.max.x, dock.min.y));
         if model.showing_direct {
             self.direct_column(ui, list, model);
+        } else {
+            let mut picked = Vec::new();
+            channels::show(ui, theme, &mut self.gradients, list, &mut model.server, &mut picked);
+            self.actions.extend(picked.into_iter().map(Action::Channel));
         }
         self.user_dock(ui, dock, model);
         // A linha da direita fica por cima de tudo.
@@ -383,7 +391,14 @@ impl Shell {
         let theme = &theme;
         ui.painter().rect_filled(rect, 0.0, solid(theme, "SurfaceSunken"));
         widgets::divider(ui, theme, Rect::from_min_size(rect.min, vec2(rect.width(), 1.0)));
-        let inner = Rect::from_min_max(rect.min + vec2(8.0, 9.0), rect.max - vec2(8.0, 8.0));
+        let mut inner = Rect::from_min_max(rect.min + vec2(8.0, 9.0), rect.max - vec2(8.0, 8.0));
+        if let Some(voice) = &model.voice {
+            let area = Rect::from_min_size(inner.min, vec2(inner.width(), channels::VOICE_DOCK_HEIGHT - 8.0));
+            let mut picked = Vec::new();
+            channels::voice_dock(ui, theme, area, voice, &mut picked);
+            self.actions.extend(picked.into_iter().map(Action::Dock));
+            inner.min.y += channels::VOICE_DOCK_HEIGHT;
+        }
         let mut x = inner.max.x;
         let mut button = || {
             x -= 30.0;
@@ -399,10 +414,14 @@ impl Shell {
         if widgets::icon_button(ui, theme, mixer, glyph::MIXER, 14.0, "Mixer: voz, transmissões e sons do app").clicked() {
             self.actions.push(Action::OpenMixer);
         }
-        if widgets::icon_button(ui, theme, deafen, glyph::HEADPHONES, 14.0, "Desligar o som de todo mundo").clicked() {
+        // Microfone e fone: vermelhos quando desligados (fora da voz também: valem para a próxima vez).
+        let danger = solid(theme, "Danger");
+        let (deafen_tip, deafen_ink) = if model.me.deafened { ("Ligar o som", Some(danger)) } else { ("Desligar o som de todo mundo", None) };
+        if widgets::icon_button_ink(ui, theme, deafen, glyph::HEADPHONES, 14.0, deafen_tip, deafen_ink).clicked() {
             self.actions.push(Action::ToggleDeafen);
         }
-        if widgets::icon_button(ui, theme, mic, glyph::MIC, 14.0, "Desligar o microfone").clicked() {
+        let (mic_glyph, mic_tip, mic_ink) = if model.me.muted { (glyph::MIC_OFF, "Ligar o microfone", Some(danger)) } else { (glyph::MIC, "Desligar o microfone", None) };
+        if widgets::icon_button_ink(ui, theme, mic, mic_glyph, 14.0, mic_tip, mic_ink).clicked() {
             self.actions.push(Action::ToggleMute);
         }
         let profile = Rect::from_min_max(inner.min, pos2(mic.min.x, inner.max.y));

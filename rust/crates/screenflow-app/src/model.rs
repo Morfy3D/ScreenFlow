@@ -122,6 +122,100 @@ pub struct Model {
     pub direct_search: String,
     pub notifications_unread: u32,
     pub home: Home,
+    /// O servidor aberto (a coluna dos canais), quando o Início não está aberto.
+    pub server: ServerView,
+    /// Você está numa voz (o painel "Voz conectada" em cima do seu cartão).
+    pub voice: Option<VoiceDock>,
+}
+
+/// Os canais do servidor aberto (`ChannelsCard`).
+#[derive(Clone, Debug, Default)]
+pub struct ServerView {
+    pub name: String,
+    /// "RADMIN", "TAILSCALE" ou vazio (o selo ao lado do nome).
+    pub network_label: String,
+    pub text: Vec<TextChannel>,
+    pub voice: Vec<VoiceChannel>,
+    pub text_collapsed: bool,
+    pub voice_collapsed: bool,
+}
+
+/// Um canal de texto da lista.
+#[derive(Clone, Debug, Default)]
+pub struct TextChannel {
+    pub id: String,
+    pub name: String,
+    pub topic: String,
+    pub unread: u32,
+    pub selected: bool,
+    pub announcements: bool,
+    /// O aviso do canal (🔕 silenciado, @ só menções), vazio no padrão.
+    pub notify_badge: String,
+}
+
+/// Um canal de voz com quem está nele.
+#[derive(Clone, Debug, Default)]
+pub struct VoiceChannel {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<VoiceMember>,
+    /// Você está neste canal.
+    pub current: bool,
+    /// O tempo desde que você entrou ("0:12:05"); vazio fora dele.
+    pub time_text: String,
+}
+
+impl VoiceChannel {
+    /// O ícone do canal (`VoiceChannelRow.Glyph`): Palco 🎙, música 🎵, afk 💤, os outros 🔊.
+    pub fn glyph(&self) -> &'static str {
+        let name = self.name.to_lowercase();
+        let any = |parts: &[&str]| parts.iter().any(|p| name.contains(p));
+        if screenflow_room::stage::is_stage(Some(&self.name)) {
+            "\u{E720}"
+        } else if any(&["músic", "music", "rádio", "radio", "festa"]) {
+            "\u{E8D6}"
+        } else if any(&["afk", "ausente"]) {
+            "\u{E708}"
+        } else {
+            "\u{E767}"
+        }
+    }
+
+    /// O número de pessoas ao lado do nome (vazio sem ninguém).
+    pub fn count_text(&self) -> String {
+        if self.members.is_empty() { String::new() } else { self.members.len().to_string() }
+    }
+}
+
+/// Alguém num canal de voz (`VoiceMemberRow`).
+#[derive(Clone, Debug, Default)]
+pub struct VoiceMember {
+    pub name: String,
+    pub palette: usize,
+    pub speaking: bool,
+    pub muted: bool,
+    pub deafened: bool,
+    /// Você tirou o som desta pessoa só para você.
+    pub locally_muted: bool,
+    /// Você mudou o volume desta pessoa.
+    pub volume_changed: bool,
+    pub live: bool,
+    pub party: bool,
+    pub time_text: String,
+}
+
+/// O painel da voz conectada.
+#[derive(Clone, Debug, Default)]
+pub struct VoiceDock {
+    pub connecting: bool,
+    /// "Geral · Sala da rede".
+    pub text: String,
+    /// O ping médio até quem está na voz.
+    pub ping: Option<f64>,
+    pub screen_live: bool,
+    pub camera_live: bool,
+    pub party_live: bool,
+    pub can_remote: bool,
 }
 
 /// O estado de uma amizade (`FriendState`).

@@ -2,6 +2,7 @@
 //! desenho e a ligação entre eles. O que só existe no Windows (a janela, o vídeo, o WebView2) fica atrás de `cfg(windows)`.
 
 pub mod captures;
+pub mod channels;
 pub mod demo;
 #[cfg(windows)]
 pub mod desktop;

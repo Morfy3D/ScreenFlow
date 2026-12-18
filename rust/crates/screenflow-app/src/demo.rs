@@ -1,6 +1,9 @@
 //! Dados de demonstração (como `DemoData.cs`): servidores, conversas e você, para as fotos das telas e os testes.
 
-use crate::model::{Connection, DirectRow, FriendRow, FriendState, Home, HomeSection, Me, Model, RailServer, StreamRow, Suggestion};
+use crate::model::{
+    Connection, DirectRow, FriendRow, FriendState, Home, HomeSection, Me, Model, RailServer, ServerView, StreamRow, Suggestion, TextChannel, VoiceChannel,
+    VoiceDock, VoiceMember,
+};
 use crate::ui::avatar::Status;
 
 pub fn model() -> Model {
@@ -43,7 +46,44 @@ pub fn model() -> Model {
         direct_search: String::new(),
         notifications_unread: 4,
         home: home(),
+        server: server_view(),
+        voice: None,
     }
+}
+
+/// A sala da rede aberta, como na foto "chat da rede" da 1.8.5: três canais de texto e dois de voz.
+pub fn server_view() -> ServerView {
+    let text = |id: &str, name: &str, unread: u32, selected: bool| TextChannel {
+        id: id.into(),
+        name: name.into(),
+        topic: if id == "geral" { "Conversa de todo mundo da rede.".into() } else { String::new() },
+        unread,
+        selected,
+        ..Default::default()
+    };
+    let member = |name: &str, palette: usize| VoiceMember { name: name.into(), palette, ..Default::default() };
+    let mut bruno = member("Bruno", 2);
+    bruno.speaking = true;
+    let mut carla = member("Carla-PC", 5);
+    carla.muted = true;
+    let mut sala = member("PC da Sala", 1);
+    sala.live = true;
+    ServerView {
+        name: "Sala da rede".into(),
+        network_label: String::new(),
+        text: vec![text("geral", "geral", 0, true), text("campeonato", "campeonato", 0, false), text("musica", "música", 1, false)],
+        voice: vec![
+            VoiceChannel { id: "geral".into(), name: "Geral".into(), members: vec![bruno, carla, sala], current: true, time_text: "0:00:00".into() },
+            VoiceChannel { id: "valorant".into(), name: "Valorant".into(), members: vec![member("Diego", 3)], ..Default::default() },
+            VoiceChannel { id: "musica".into(), name: "Música".into(), ..Default::default() },
+        ],
+        ..Default::default()
+    }
+}
+
+/// A voz conectada no canal Geral da sala da rede.
+pub fn voice_dock() -> VoiceDock {
+    VoiceDock { text: "Geral · Sala da rede".into(), ping: Some(42.0), ..Default::default() }
 }
 
 /// Amigos, pedidos, transmissões e sugestões do Início.

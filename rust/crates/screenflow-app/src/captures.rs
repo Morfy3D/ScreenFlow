@@ -19,12 +19,16 @@ struct Scene {
     name: &'static str,
     mode: Mode,
     color: Option<&'static str>,
+    /// Abre a sala da rede (canais e chat) em vez do Início, com a voz conectada.
+    server: bool,
 }
 
-const SCENES: [Scene; 3] = [
-    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None },
-    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None },
-    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta") },
+const SCENES: [Scene; 5] = [
+    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, server: false },
+    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, server: false },
+    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), server: false },
+    Scene { name: "04-chat-da-rede", mode: Mode::Dark, color: None, server: true },
+    Scene { name: "05-chat-tema-claro", mode: Mode::Light, color: None, server: true },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
@@ -34,9 +38,20 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
         let ctx = egui::Context::default();
         let mut shell = Shell::new(&ctx, Theme::new(scene.mode, scene.color), icons.clone());
         let mut model = demo::model();
-        let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| shell.show(ui, &mut model, |ui, theme, gradients, model| {
-            crate::pages::home::show(ui, theme, gradients, &mut model.home);
-        }));
+        if scene.server {
+            model.showing_direct = false;
+            model.voice = Some(demo::voice_dock());
+            if let Some(room) = model.servers.first_mut() {
+                room.selected = true;
+            }
+        }
+        let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| {
+            shell.show(ui, &mut model, |ui, theme, gradients, model| {
+                if model.showing_direct {
+                    crate::pages::home::show(ui, theme, gradients, &mut model.home);
+                }
+            })
+        });
         save_png(&image, &dir.join(format!("{}.png", scene.name)))?;
     }
     Ok(SCENES.len())

@@ -30,6 +30,13 @@ pub mod glyph {
     pub const PEOPLE: &str = "\u{E716}";
     pub const CHECK: &str = "\u{E73E}";
     pub const VOLUME: &str = "\u{E767}";
+    pub const MIC_OFF: &str = "\u{EC54}";
+    pub const LEAVE_CALL: &str = "\u{E778}";
+    pub const SCREEN: &str = "\u{E7F4}";
+    pub const CAMERA: &str = "\u{E714}";
+    pub const MUSIC: &str = "\u{E8D6}";
+    pub const GAMEPAD: &str = "\u{E7FC}";
+    pub const CHANGED_VOLUME: &str = "\u{E993}";
 }
 
 /// A cor de uma chave do tema.
@@ -92,6 +99,19 @@ pub fn icon_button(ui: &mut Ui, theme: &Theme, rect: Rect, glyph: &str, size: f3
     }
     let fill = if hovered { solid(theme, "Text") } else { solid(theme, "TextMuted") };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, icon(size), fill);
+    response
+}
+
+/// Um botão só de ícone com a cor do ícone escolhida (o microfone vermelho quando desligado).
+pub fn icon_button_ink(ui: &mut Ui, theme: &Theme, rect: Rect, glyph: &str, size: f32, tooltip: &str, ink: Option<Color32>) -> Response {
+    let Some(ink) = ink else {
+        return icon_button(ui, theme, rect, glyph, size, tooltip);
+    };
+    let response = hit(ui, rect).on_hover_text(tooltip);
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 10.0, solid(theme, "SurfaceHover"));
+    }
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, icon(size), ink);
     response
 }
 
