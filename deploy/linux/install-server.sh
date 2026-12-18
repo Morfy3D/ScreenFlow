@@ -91,8 +91,7 @@ if [[ ! -x "$PUBLISHED_BINARY" ]]; then
   if (( HAS_NET10 == 0 )); then
     if [[ -r /etc/os-release ]] && . /etc/os-release && [[ "${ID:-}" == "ubuntu" ]] && command -v apt-get >/dev/null 2>&1; then
       log "Instalando o .NET 10 SDK pelo repositório oficial do Ubuntu."
-      apt-get update
-      if apt-get install -y dotnet-sdk-10.0; then
+      if apt-get update && apt-get install -y dotnet-sdk-10.0; then
         DOTNET_CMD="$(command -v dotnet || true)"
       fi
     fi
