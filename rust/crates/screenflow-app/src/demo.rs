@@ -1,7 +1,7 @@
 //! Dados de demonstração (como `DemoData.cs`): servidores, conversas e você, para as fotos das telas e os testes.
 
 use crate::model::{
-    Connection, DirectRow, FriendRow, FriendState, Home, HomeSection, Me, Model, RailServer, ServerView, StreamRow, Suggestion, TextChannel, VoiceChannel,
+    Activity, ChatView, Connection, DirectRow, FriendRow, FriendState, Home, HomeSection, Me, MemberGroup, MemberRow, Message, Model, RailServer, ServerView, StreamRow, Suggestion, TextChannel, VoiceChannel,
     VoiceDock, VoiceMember,
 };
 use crate::ui::avatar::Status;
@@ -48,6 +48,62 @@ pub fn model() -> Model {
         home: home(),
         server: server_view(),
         voice: None,
+        chat: chat(),
+    }
+}
+
+/// O canal #geral da sala da rede, como na foto "chat da rede" da 1.8.5.
+pub fn chat() -> ChatView {
+    let message = |id: &str, author: &str, palette: usize, time: &str, body: &str, header: bool| Message {
+        id: id.into(),
+        author: author.into(),
+        palette,
+        time_text: time.into(),
+        body: body.into(),
+        show_header: header,
+        ..Default::default()
+    };
+    let mut first = message("m1", "Ana Lu", 0, "20:02", "Boa noite, gente! Vou abrir a transmissão do jogo daqui a pouco", true);
+    first.day_text = "18 de dezembro de 2026".into();
+    let mut mine = message("m4", "PC da Sala", 1, "20:05", "Tô entrando. Ana, liga a câmera junto com a tela?", true);
+    mine.mine = true;
+    let mut picture = message("m7", "Ana Lu", 0, "20:06", "O fundo que eu fiz pra live de hoje", false);
+    picture.image = Some((340.0, 191.0));
+    let member = |id: &str, name: &str, palette: usize, subtitle: &str| MemberRow {
+        id: id.into(),
+        name: name.into(),
+        palette,
+        subtitle: subtitle.into(),
+        can_message: true,
+        ..Default::default()
+    };
+    let mut ana = member("ana", "Ana Lu", 0, "Ao vivo · tela, câmera e áudio");
+    ana.subtitle_accent = true;
+    ChatView {
+        title: "geral".into(),
+        topic: "Conversa de todo mundo da rede. Quem ainda está numa versão antiga também lê o que for escrito aqui.".into(),
+        messages: vec![
+            first,
+            message("m2", "Bruno", 2, "20:03", "bora! entra na voz que fica mais fácil", true),
+            message("m3", "Bruno", 2, "20:03", "o som tá saindo bem aqui", false),
+            mine,
+            message("m6", "Ana Lu", 0, "20:06", "Liguei! Agora vai tela, câmera e áudio ao mesmo tempo 🎮", true),
+            picture,
+            message("m8", "Carla-PC", 5, "20:07", "Já estou assistindo, ficou ótimo", true),
+        ],
+        show_people: true,
+        activity: Some(Activity { name: "Ana Lu".into(), palette: 0, text: "Transmitindo agora".into(), button: "Assistir".into() }),
+        groups: vec![MemberGroup {
+            title: "ONLINE — 5".into(),
+            members: vec![
+                member("sala", "PC da Sala", 1, "Em voz · Geral"),
+                ana,
+                member("bruno", "Bruno", 2, "Online · na voz: Geral"),
+                member("carla", "Carla-PC", 5, "Assistindo Ana Lu · na voz: Geral, mudo"),
+                member("diego", "Diego", 3, "Online · na voz: Valorant"),
+            ],
+        }],
+        ..Default::default()
     }
 }
 

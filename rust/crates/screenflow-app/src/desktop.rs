@@ -1,9 +1,12 @@
 //! A janela do app no Windows (eframe com wgpu): sem a moldura do sistema, com a barra de título desenhada pelo app, como
 //! a `WindowChrome` da 1.8.5. As bordas da janela redimensionam (6 px).
 
+use crate::channels::ChannelAction;
+use crate::pages::chat::ChatAction;
 use crate::shell::{Action, Shell};
 use crate::theme::{Mode, Theme, tokens};
-use crate::{demo, model::Model};
+use crate::demo;
+use crate::model::{Message, Model};
 use egui::{CursorIcon, Pos2, Rect, ResizeDirection, ViewportCommand};
 
 pub fn run() -> Result<(), String> {
@@ -48,8 +51,21 @@ impl Desktop {
                     }
                 }
                 Action::OpenServer(id) => {
+                    self.model.showing_direct = false;
                     for server in &mut self.model.servers {
                         server.selected = server.id == id;
+                    }
+                }
+                Action::ToggleMute => self.model.me.muted = !self.model.me.muted,
+                Action::ToggleDeafen => self.model.me.deafened = !self.model.me.deafened,
+                Action::Channel(ChannelAction::OpenText(id)) => {
+                    for channel in &mut self.model.server.text {
+                        channel.selected = channel.id == id;
+                        if channel.selected {
+                            channel.unread = 0;
+                            self.model.chat.title = channel.name.clone();
+                            self.model.chat.topic = channel.topic.clone();
+                        }
                     }
                 }
                 _ => {}
@@ -63,7 +79,27 @@ impl eframe::App for Desktop {
         let ctx = ui.ctx().clone();
         resize_borders(&ctx);
         self.shell.show(ui, &mut self.model, |ui, theme, gradients, model| {
-            crate::pages::home::show(ui, theme, gradients, &mut model.home);
+            if model.showing_direct {
+                crate::pages::home::show(ui, theme, gradients, &mut model.home);
+            } else {
+                // Por enquanto com os dados de demonstração: a mensagem escrita entra só na lista desta janela.
+                for action in crate::pages::chat::show(ui, theme, gradients, &mut model.chat) {
+                    if let ChatAction::Send(text) = action {
+                        let me = model.me.clone();
+                        let follows = model.chat.messages.last().is_some_and(|m| m.mine);
+                        model.chat.messages.push(Message {
+                            id: format!("local{}", model.chat.messages.len()),
+                            author: me.name,
+                            palette: me.palette,
+                            mine: true,
+                            time_text: "agora".into(),
+                            show_header: !follows,
+                            body: text,
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
         });
         self.handle(&ctx);
     }

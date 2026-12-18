@@ -71,10 +71,22 @@ pub fn definitions(icons: Option<Vec<u8>>) -> FontDefinitions {
     if let Some(bytes) = icons {
         defs.font_data.insert(ICONS.to_string(), Arc::new(FontData::from_owned(bytes)));
     }
+    // Os emojis do texto (🎮 no chat): a Segoe UI Emoji do Windows, como reserva depois da Inter. O egui desenha só o
+    // contorno (sem as cores da fonte), diferente do WPF.
+    let has_emoji = match system_emoji() {
+        Some(bytes) => {
+            defs.font_data.insert(EMOJI.to_string(), Arc::new(FontData::from_owned(bytes)));
+            true
+        }
+        None => false,
+    };
     let chain = |first: &str| {
         let mut list = vec![first.to_string()];
         if has_icons {
             list.push(ICONS.to_string());
+        }
+        if has_emoji {
+            list.push(EMOJI.to_string());
         }
         list.extend(fallbacks.iter().cloned());
         list
@@ -102,5 +114,19 @@ pub fn system_icons() -> Option<Vec<u8>> {
 
 #[cfg(not(windows))]
 pub fn system_icons() -> Option<Vec<u8>> {
+    None
+}
+
+const EMOJI: &str = "emoji";
+
+/// A fonte de emojis do Windows.
+#[cfg(windows)]
+fn system_emoji() -> Option<Vec<u8>> {
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    std::fs::read(std::path::Path::new(&windir).join("Fonts").join("seguiemj.ttf")).ok()
+}
+
+#[cfg(not(windows))]
+fn system_emoji() -> Option<Vec<u8>> {
     None
 }

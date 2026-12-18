@@ -34,8 +34,9 @@ pub fn initial(name: &str) -> String {
 }
 
 /// O status escolhido pela pessoa (a bolinha no canto).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Status {
+    #[default]
     Online,
     Idle,
     DoNotDisturb,

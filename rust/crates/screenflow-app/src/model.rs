@@ -126,6 +126,80 @@ pub struct Model {
     pub server: ServerView,
     /// Você está numa voz (o painel "Voz conectada" em cima do seu cartão).
     pub voice: Option<VoiceDock>,
+    /// A conversa aberta no centro (canal ou mensagem direta) e a coluna dos membros.
+    pub chat: ChatView,
+}
+
+/// A conversa aberta (`ConversationCard`) e a coluna dos membros (`PeopleCard`).
+#[derive(Clone, Debug, Default)]
+pub struct ChatView {
+    /// O nome do canal ("geral") ou da pessoa.
+    pub title: String,
+    pub topic: String,
+    pub messages: Vec<Message>,
+    pub composer: String,
+    pub search: String,
+    /// A coluna dos membros está aberta.
+    pub show_people: bool,
+    pub activity: Option<Activity>,
+    pub groups: Vec<MemberGroup>,
+}
+
+/// Uma mensagem do chat (`ChatMessageRow`).
+#[derive(Clone, Debug, Default)]
+pub struct Message {
+    pub id: String,
+    pub author: String,
+    pub palette: usize,
+    pub mine: bool,
+    /// O selo do cargo ao lado do nome (DONO, ADMIN, MODERADOR); vazio sem cargo.
+    pub role_tag: String,
+    /// A cor do nome pelo cargo (uma chave do tema), quando o cargo tem cor.
+    pub name_color: Option<&'static str>,
+    pub time_text: String,
+    /// A linha do dia antes desta mensagem ("18 de dezembro de 2026"); vazio quando é o mesmo dia da anterior.
+    pub day_text: String,
+    /// A primeira de um grupo (mostra a foto e o nome); as seguintes do mesmo autor ficam só com o texto.
+    pub show_header: bool,
+    pub body: String,
+    /// A mensagem respondida: autor e um pedaço do texto.
+    pub reply: Option<(String, String)>,
+    /// Uma imagem anexada: o tamanho mostrado (o espaço fica reservado enquanto baixa).
+    pub image: Option<(f32, f32)>,
+    pub pinned: bool,
+    pub mentions_me: bool,
+}
+
+/// O cartão de atividade no topo da coluna dos membros (quem está transmitindo).
+#[derive(Clone, Debug, Default)]
+pub struct Activity {
+    pub name: String,
+    pub palette: usize,
+    pub text: String,
+    /// "Assistir" ou "Ouvir".
+    pub button: String,
+}
+
+/// Um grupo da coluna dos membros ("DONO — 1", "ONLINE — 5", "OFFLINE — 2").
+#[derive(Clone, Debug, Default)]
+pub struct MemberGroup {
+    pub title: String,
+    pub members: Vec<MemberRow>,
+}
+
+/// Alguém da coluna dos membros (`MemberItem`).
+#[derive(Clone, Debug, Default)]
+pub struct MemberRow {
+    pub id: String,
+    pub name: String,
+    pub palette: usize,
+    pub status: Status,
+    pub subtitle: String,
+    /// "Ao vivo · …" fica na cor do destaque.
+    pub subtitle_accent: bool,
+    pub name_color: Option<&'static str>,
+    pub offline: bool,
+    pub can_message: bool,
 }
 
 /// Os canais do servidor aberto (`ChannelsCard`).

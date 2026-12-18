@@ -49,6 +49,8 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
             shell.show(ui, &mut model, |ui, theme, gradients, model| {
                 if model.showing_direct {
                     crate::pages::home::show(ui, theme, gradients, &mut model.home);
+                } else {
+                    crate::pages::chat::show(ui, theme, gradients, &mut model.chat);
                 }
             })
         });
