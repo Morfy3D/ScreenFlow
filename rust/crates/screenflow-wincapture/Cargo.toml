@@ -14,6 +14,7 @@ screenflow-room = { path = "../screenflow-room" }
 screenflow-ffmpeg = { path = "../screenflow-ffmpeg" }
 screenflow-protocol = { path = "../screenflow-protocol" }
 screenflow-session = { path = "../screenflow-session" }
+screenflow-segment = { path = "../screenflow-segment" }
 windows = { version = "0.62", features = [
     "Devices_Enumeration",
     "Foundation",

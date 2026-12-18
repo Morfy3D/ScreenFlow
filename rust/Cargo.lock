@@ -1591,6 +1591,7 @@ dependencies = [
  "screenflow-media",
  "screenflow-protocol",
  "screenflow-room",
+ "screenflow-segment",
  "screenflow-session",
  "windows",
  "windows-collections",

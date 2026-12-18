@@ -56,6 +56,11 @@ jobs:
           $dll = Get-ChildItem interop-bin -Recurse -Filter rnnoise.dll | Where-Object { $_.FullName -notlike '*win-x86*' -and $_.FullName -notlike '*arm*' } | Select-Object -First 1
           if (-not $dll) { throw "rnnoise.dll não encontrado na build do interop" }
           Copy-Item $dll.FullName -Destination rnnoise/
+          # O ONNX Runtime da versão em C# (pacote Microsoft.ML.OnnxRuntime 1.29), para o fundo da câmera.
+          New-Item -ItemType Directory -Force onnxruntime | Out-Null
+          $ort = Get-ChildItem interop-bin -Recurse -Filter onnxruntime.dll | Where-Object { $_.FullName -notlike '*win-x86*' -and $_.FullName -notlike '*arm*' } | Select-Object -First 1
+          if (-not $ort) { throw "onnxruntime.dll não encontrado na build do interop" }
+          Copy-Item $ort.FullName -Destination onnxruntime/
       - name: Clippy
         run: cargo clippy --workspace --all-targets --release -- -D warnings
       - name: Build
@@ -67,6 +72,7 @@ jobs:
           SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
           SCREENFLOW_CSHARP_INTEROP: ${{ github.workspace }}\interop-bin\ScreenFlow.Interop.exe
           SCREENFLOW_RNNOISE_DIR: ${{ github.workspace }}\rnnoise
+          SCREENFLOW_ONNXRUNTIME_DIR: ${{ github.workspace }}\onnxruntime
         run: cargo test --workspace --release --no-fail-fast
       # O que a captura da tela achou no Windows do CI (placa ou WARP, o Video Processor), com a saída dos testes à mostra.
       - name: Captura da tela (detalhes)
@@ -74,3 +80,9 @@ jobs:
         env:
           SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
         run: cargo test -p screenflow-wincapture --release --test windows -- --nocapture --test-threads=1
+      # O fundo da câmera com o modelo de verdade no ONNX Runtime da 1.8.5 (os hashes dependem da CPU: só à mostra).
+      - name: Fundo da câmera (detalhes)
+        timeout-minutes: 5
+        env:
+          SCREENFLOW_ONNXRUNTIME_DIR: ${{ github.workspace }}\onnxruntime
+        run: cargo test -p screenflow-segment --release --test csharp_effect the_real_model -- --nocapture

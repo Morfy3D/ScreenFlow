@@ -2,14 +2,16 @@
 //! quadro em BGRA (converte MJPG/NV12/YUY2), que vai direto para a textura de trabalho e segue pelo mesmo caminho da
 //! tela. A câmera só fica ligada enquanto a captura existir.
 //!
-//! O fundo desfocado ou trocado (o `CameraBackgroundProcessor`, com o modelo de segmentação no ONNX Runtime) ainda não
-//! está aqui: a câmera sai sem o efeito.
+//! Com o fundo desfocado ou trocado escolhido ([`CAMERA_EFFECTS`]), cada quadro passa pelo
+//! [`CameraBackgroundProcessor`] antes de ir para a textura (o modelo abre na primeira vez que é preciso).
 
 use crate::camera_format::{self, FrameFormat};
 use crate::gpu::{GpuDevice, text};
 use crate::source::{GpuCapture, Shared, Signal};
 use screenflow_protocol::clock;
 use screenflow_room::{culture, log};
+use screenflow_segment::effect::{CAMERA_EFFECTS, CameraBackgroundProcessor, CameraEffectMode, Frame, Segmenter};
+use screenflow_segment::onnx::OnnxSegmenter;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -57,6 +59,9 @@ struct Frames {
     gpu: Arc<GpuDevice>,
     width: i32,
     height: i32,
+    /// O fundo da câmera (criado na primeira vez que um efeito é escolhido) e o quadro tratado.
+    background: Option<CameraBackgroundProcessor>,
+    work: Vec<u8>,
 }
 
 struct State {
@@ -168,7 +173,7 @@ impl CameraCapture {
         let texture = gpu.create_texture(width, height, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, D3D11_CPU_ACCESS_FLAG(0))?;
         let backend = format!("Câmera · {}", current.describe());
         let state = Arc::new(State {
-            frames: Mutex::new(Frames { disposed: false, texture: Shared(texture.clone()), gpu, width, height }),
+            frames: Mutex::new(Frames { disposed: false, texture: Shared(texture.clone()), gpu, width, height, background: None, work: Vec::new() }),
             ready: Signal::default(),
             last_timestamp_us: AtomicI64::new(0),
             size_changed: AtomicBool::new(false),
@@ -201,6 +206,14 @@ impl CameraCapture {
         log::info(&format!("Câmera iniciada: {}", camera.backend));
         Ok(camera)
     }
+}
+
+/// O tratamento do fundo: o modelo de recorte de pessoa e a imagem escolhida, no tamanho do quadro.
+fn new_background() -> CameraBackgroundProcessor {
+    CameraBackgroundProcessor::new(
+        || OnnxSegmenter::open().map(|s| Box::new(s) as Box<dyn Segmenter>),
+        Some(Box::new(|w, h| screenflow_segment::image::load(CAMERA_EFFECTS.image_path().as_deref(), w, h))),
+    )
 }
 
 fn lock(state: &State) -> std::sync::MutexGuard<'_, Frames> {
@@ -243,7 +256,7 @@ fn copy_frame(state: &State, frame: &SoftwareBitmap) -> Result<bool, String> {
     // SAFETY: o ponteiro vale enquanto a referência existir (até o fim desta função).
     unsafe { access.GetBuffer(&mut data, &mut capacity) }.map_err(text)?;
     let copied = {
-        let frames = lock(state);
+        let mut frames = lock(state);
         if frames.disposed {
             false
         } else if frame_width < frames.width || frame_height < frames.height {
@@ -252,9 +265,27 @@ fn copy_frame(state: &State, frame: &SoftwareBitmap) -> Result<bool, String> {
             false
         } else {
             let region = D3D11_BOX { left: 0, top: 0, front: 0, right: frames.width as u32, bottom: frames.height as u32, back: 1 };
-            // SAFETY: o plano tem pelo menos `height` linhas de `stride` bytes a partir de `StartIndex`.
-            unsafe {
-                frames.gpu.context.UpdateSubresource(&frames.texture.0, 0, Some(&region), data.add(plane.StartIndex.max(0) as usize).cast(), plane.Stride as u32, 0);
+            let start = plane.StartIndex.max(0) as usize;
+            let stride = plane.Stride.max(0) as usize;
+            let (w, h) = (frames.width as usize, frames.height as usize);
+            let mode = CAMERA_EFFECTS.mode();
+            let needed = start + stride * (h - 1) + w * 4;
+            if mode != CameraEffectMode::None && stride >= w * 4 && capacity as usize >= needed {
+                // SAFETY: o buffer tem `capacity` bytes válidos enquanto a referência existir; conferido acima.
+                let source = unsafe { std::slice::from_raw_parts(data.add(start), needed - start) };
+                let frames = &mut *frames;
+                let background = frames.background.get_or_insert_with(new_background);
+                frames.work.resize(w * h * 4, 0);
+                background.process(Frame { data: source, stride, width: w, height: h }, &mut frames.work, mode, CAMERA_EFFECTS.version());
+                // SAFETY: `work` tem `height` linhas de `width * 4` bytes.
+                unsafe {
+                    frames.gpu.context.UpdateSubresource(&frames.texture.0, 0, Some(&region), frames.work.as_ptr().cast(), (w * 4) as u32, 0);
+                }
+            } else {
+                // SAFETY: o plano tem pelo menos `height` linhas de `stride` bytes a partir de `StartIndex`.
+                unsafe {
+                    frames.gpu.context.UpdateSubresource(&frames.texture.0, 0, Some(&region), data.add(start).cast(), plane.Stride as u32, 0);
+                }
             }
             true
         }
