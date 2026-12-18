@@ -14,10 +14,12 @@ BUILD_DIR="/tmp/screenflow-servidor-build"
 DOTNET_DIR="/opt/dotnet-sdk"
 
 BASE_PORT=47810
+PORT_SPECIFIED=0
 MAX_STREAMS=4
 MAX_VIEWERS=20
 MAX_MEMBERS=64
 SERVER_NAME="ScreenFlow VPS"
+NAME_SPECIFIED=0
 
 log() { printf '\n[ScreenFlow Relay] %s\n' "$*"; }
 die() { printf '\nERRO: %s\n' "$*" >&2; exit 1; }
@@ -47,10 +49,10 @@ while (($#)); do
   case "$1" in
     --nome)
       (($# >= 2)) || die "Faltou o valor de --nome."
-      SERVER_NAME="$2"; shift 2 ;;
+      SERVER_NAME="$2"; NAME_SPECIFIED=1; shift 2 ;;
     --porta)
       (($# >= 2)) || die "Faltou o valor de --porta."
-      BASE_PORT="$2"; shift 2 ;;
+      BASE_PORT="$2"; PORT_SPECIFIED=1; shift 2 ;;
     --max-transmissoes)
       (($# >= 2)) || die "Faltou o valor de --max-transmissoes."
       MAX_STREAMS="$2"; shift 2 ;;
@@ -127,25 +129,41 @@ log "Instalando o executável e a unidade systemd."
 install -d -o root -g root -m 0755 "$INSTALL_DIR"
 install -o root -g root -m 0755 "$PUBLISHED_BINARY" "$INSTALL_DIR/screenflow-servidor"
 
-# Não substitui senha/configuração criada em uma instalação anterior.
+# Altera somente as chaves solicitadas e preserva a senha já criada.
+write_env_value() {
+  local key="$1" value="$2" escaped="$2" temporary
+  escaped="${escaped//\\/\\\\}"
+  escaped="${escaped//\"/\\\"}"
+  temporary="$(mktemp)"
+  grep -v "^$key=" "$ENV_FILE" > "$temporary" || true
+  printf '%s="%s"\n' "$key" "$escaped" >> "$temporary"
+  cat "$temporary" > "$ENV_FILE"
+  rm -f "$temporary"
+}
+
 if [[ ! -f "$ENV_FILE" ]]; then
   PASSWORD="$(openssl rand -hex 24)"
-  ENV_NAME="${SERVER_NAME//\\/\\\\}"
-  ENV_NAME="${ENV_NAME//\"/\\\"}"
   umask 077
-  {
-    printf 'SCREENFLOW_NOME="%s"\n' "$ENV_NAME"
-    printf 'SCREENFLOW_SENHA="%s"\n' "$PASSWORD"
-    printf 'SCREENFLOW_PORTA=%s\n' "$BASE_PORT"
-  } > "$ENV_FILE"
+  : > "$ENV_FILE"
+  write_env_value SCREENFLOW_NOME "$SERVER_NAME"
+  write_env_value SCREENFLOW_SENHA "$PASSWORD"
+  write_env_value SCREENFLOW_PORTA "$BASE_PORT"
   chmod 0600 "$ENV_FILE"
   log "Senha inicial gerada. Guarde-a para configurar o ScreenFlow nos computadores."
   printf '\nSENHA INICIAL DO SERVIDOR: %s\n\n' "$PASSWORD"
   unset PASSWORD
 else
   grep -q '^SCREENFLOW_SENHA=.' "$ENV_FILE" || die "$ENV_FILE existe sem SCREENFLOW_SENHA. Edite-o e defina uma senha antes de continuar."
+  if (( NAME_SPECIFIED == 1 )); then write_env_value SCREENFLOW_NOME "$SERVER_NAME"; fi
+  if (( PORT_SPECIFIED == 1 )); then
+    write_env_value SCREENFLOW_PORTA "$BASE_PORT"
+  else
+    CONFIGURED_PORT="$(sed -n 's/^SCREENFLOW_PORTA=//p' "$ENV_FILE" | head -n 1 | tr -d ' "\r')"
+    if [[ -n "$CONFIGURED_PORT" ]]; then BASE_PORT="$CONFIGURED_PORT"; else write_env_value SCREENFLOW_PORTA "$BASE_PORT"; fi
+  fi
   log "Mantendo a senha já existente em $ENV_FILE."
 fi
+[[ "$BASE_PORT" =~ ^[0-9]+$ ]] && (( BASE_PORT >= 1024 && BASE_PORT <= 65533 )) || die "A porta configurada em $ENV_FILE precisa estar entre 1024 e 65533."
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 
