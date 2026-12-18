@@ -22,5 +22,6 @@ pub mod sticker_pixels;
 pub mod stream_mode;
 pub mod stretch;
 pub mod voice;
+pub mod voice_mix;
 pub mod voice_note;
 pub mod webp;
