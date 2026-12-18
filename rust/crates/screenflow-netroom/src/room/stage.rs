@@ -164,9 +164,10 @@ impl Inner {
     pub(super) fn sender_key(&self, sender: Uuid, peer: &RoomPeer) -> Option<Vec<u8>> {
         let key = signer::decode_public_key(peer.presence.signing_key.as_deref())?;
         if self.governance().is_some() {
-            // Sem chave fixada no cadastro, vale a que a pessoa anuncia (como o `SigningKeyOf` da 1.8.5).
-            let pinned = self.options.space.as_ref().and_then(|s| s.pinned_member_key.as_ref()).and_then(|pinned| pinned(sender));
-            if pinned.is_some_and(|pinned| pinned != key) {
+            // Sem o cadastro ligado, nada vale (como na 1.8.5 sem `KnownMemberKey`); sem chave fixada para a pessoa, vale a
+            // que ela anuncia (como o `SigningKeyOf` da 1.8.5).
+            let pinned = self.options.space.as_ref().and_then(|s| s.pinned_member_key.as_ref())?;
+            if pinned(sender).is_some_and(|pinned| pinned != key) {
                 return None;
             }
         }

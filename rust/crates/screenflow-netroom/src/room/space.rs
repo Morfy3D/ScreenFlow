@@ -27,7 +27,8 @@ pub struct SpaceOptions {
     pub tag: String,
     pub governance: Option<Arc<Mutex<SpaceGovernance>>>,
     /// A chave fixada no cadastro do servidor para o membro (nada: não é membro; vale a que ele anuncia). É chamada com
-    /// a trava da sala presa: não pode chamar a sala.
+    /// a trava da sala presa: não pode chamar a sala. Num servidor com cargos, sem ela a sala não aceita reação, exclusão
+    /// nem aviso do Palco de ninguém (como a 1.8.5 sem `KnownMemberKey`): o app precisa ligar.
     pub pinned_member_key: Option<PinnedMemberKey>,
 }
 

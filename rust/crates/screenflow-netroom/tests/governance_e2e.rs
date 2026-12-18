@@ -6,6 +6,7 @@
 use screenflow_netroom::{NetworkRoom, PinnedMemberKey, RoomEvent, RoomLocalState, RoomOptions, SpaceOptions};
 use screenflow_room::admin::AdminAction;
 use screenflow_room::channels::RoomChannelKind;
+use screenflow_room::packet::{self, RoomChatMessage};
 use screenflow_room::polls::{self, kick};
 use screenflow_room::control::{self, ChatControlMessage};
 use screenflow_room::private_room::{self, RoomKeyring};
@@ -163,9 +164,22 @@ fn server(names: &[&str], pinned_for: impl Fn(usize) -> Option<PinnedMemberKey>)
     members
 }
 
+/// Manda um pacote lacrado com a chave do servidor em nome de `sender`, de outra porta (como alguém que forja).
+fn send_sealed(data: &[u8], sender: Uuid, to: &[&Member]) {
+    let keys = RoomKeyring::new();
+    keys.use_secret(Some(&SECRET), 0, Instant::now(), false);
+    let sealed = keys.seal(data, sender).unwrap();
+    let socket = UdpSocket::bind((LOCALHOST, 0)).unwrap();
+    for member in to {
+        for _ in 0..3 {
+            socket.send_to(&sealed, (LOCALHOST, member.room.port())).unwrap();
+        }
+    }
+}
+
 #[test]
 fn polls_pass_with_signed_votes_and_count_everywhere() {
-    let members = server(&["Ana", "Bia", "Caio", "Duda", "Edu"], |_| None);
+    let members = server(&["Ana", "Bia", "Caio", "Duda", "Edu"], |_| Some(Arc::new(|_| None) as PinnedMemberKey));
     let [ana, bia, caio, duda, edu] = &members[..] else { unreachable!() };
 
     // Enquete de administração: proibir o Edu de escrever por um minuto.
@@ -182,6 +196,11 @@ fn polls_pass_with_signed_votes_and_count_everywhere() {
     wait_until("o castigo valer em todos", Duration::from_secs(5), || members.iter().all(|m| m.room.is_chat_muted(edu.id())));
     assert!(members.iter().all(|m| m.count(|e| matches!(e, RoomEvent::PollsChanged)) > 0));
     assert!(edu.room.send_chat("posso falar?", None, None, None, None, None, None).is_none());
+    // Mesmo que o Edu mande assim mesmo (lacrado com a chave do servidor), ninguém mostra.
+    let forged = RoomChatMessage::new(edu.id(), "Edu", 999, now_ms(), "forjada");
+    send_sealed(&packet::chat(edu.id(), &forged), edu.id(), &[ana, caio]);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!([ana, caio].iter().all(|m| m.count(|e| matches!(e, RoomEvent::MessageReceived(c) if c.author_id == edu.id())) == 0));
 
     // Enquete de expulsão contra o Edu: a Bia abre (e vota sim), o Caio e a Duda completam a maioria.
     assert_eq!(bia.room.poll_eligible(edu.id()), 4);
@@ -221,7 +240,7 @@ fn only_moderators_and_granted_members_are_heard_on_stage() {
     let members = server(&["Ana", "Bia", "Caio", "Duda"], move |i| {
         let pinned_duda = pinned_duda.clone();
         let wrong = wrong.clone();
-        (i == 2).then(|| Arc::new(move |member: Uuid| (member == *pinned_duda.lock().unwrap()).then(|| wrong.clone())) as PinnedMemberKey)
+        Some(Arc::new(move |member: Uuid| (i == 2 && member == *pinned_duda.lock().unwrap()).then(|| wrong.clone())) as PinnedMemberKey)
     });
     let [ana, bia, caio, duda] = &members[..] else { unreachable!() };
     *duda_id.lock().unwrap() = duda.id();
@@ -246,13 +265,7 @@ fn only_moderators_and_granted_members_are_heard_on_stage() {
     let time = now_ms();
     let signature = bia.signer.sign(&control::stage_grant_statement(bia.id(), bia.id(), STAGE, true, time)).to_vec();
     let grant = ChatControlMessage::StageGrant { speaker: bia.id(), channel: STAGE.into(), allowed: true, time, signature };
-    let keys = RoomKeyring::new();
-    keys.use_secret(Some(&SECRET), 0, Instant::now(), false);
-    let forged = keys.seal(&control::chat_control(bia.id(), &grant).unwrap(), bia.id()).unwrap();
-    let socket = UdpSocket::bind((LOCALHOST, 0)).unwrap();
-    for _ in 0..3 {
-        socket.send_to(&forged, (LOCALHOST, caio.room.port())).unwrap();
-    }
+    send_sealed(&control::chat_control(bia.id(), &grant).unwrap(), bia.id(), &[caio]);
     std::thread::sleep(Duration::from_millis(400));
     assert!(!caio.room.has_stage_floor(bia.id()) && !caio.room.can_be_heard(bia.id()));
 
