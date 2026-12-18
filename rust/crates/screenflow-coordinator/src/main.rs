@@ -59,7 +59,7 @@ fn option(args: &[String], name: &str) -> io::Result<Option<String>> {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("opção repetida: {name}")));
             }
             let value = args.get(index + 1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("faltou valor depois de {name}")))?;
-            found = Some(value.clone());
+            found = Some(value.to_string());
             index += 1;
         }
         index += 1;
