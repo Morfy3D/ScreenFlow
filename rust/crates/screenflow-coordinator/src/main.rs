@@ -1,4 +1,5 @@
 use screenflow_coordinator::server::{CoordinatorOptions, CoordinatorServer};
+use std::io;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +30,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "[::]:47821".to_string())
         .parse::<SocketAddr>()?;
     let token_env = option(&args, "--token-env")?.unwrap_or_else(|| "SCREENFLOW_COORDINATOR_TOKEN".into());
-    let token = std::env::var(&token_env).map_err(|_| format!("defina a variável {token_env} com um token forte de pelo menos 20 bytes"))?;
+    let token = std::env::var(&token_env).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("defina a variável {token_env} com um token forte de pelo menos 20 bytes")))?;
 
     let server = CoordinatorServer::bind(CoordinatorOptions::new(tcp_bind, udp_bind, token))?;
     server.start()?;
@@ -45,15 +46,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn option(args: &[String], name: &str) -> Result<Option<String>, String> {
+fn option(args: &[String], name: &str) -> io::Result<Option<String>> {
     let mut found = None;
     let mut index = 0;
     while index < args.len() {
         if args[index] == name {
             if found.is_some() {
-                return Err(format!("opção repetida: {name}"));
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("opção repetida: {name}")));
             }
-            let value = args.get(index + 1).ok_or_else(|| format!("faltou valor depois de {name}"))?;
+            let value = args.get(index + 1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("faltou valor depois de {name}")))?;
             found = Some(value.clone());
             index += 1;
         }
