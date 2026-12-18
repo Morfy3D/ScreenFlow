@@ -11,7 +11,7 @@ O Coordinator é um serviço separado do servidor legado screenflow-servidor. Se
 | TCP | 47820 | Handshake autenticado, presença, salas e sinalização cifrada |
 | UDP | 47821 | Registro do endpoint UDP observado pelo servidor |
 
-As duas portas são configuráveis. O serviço pode ser iniciado com binds IPv4 ou IPv6. O padrão [::] usa o comportamento dual-stack do sistema operacional; confirme que o host aceita IPv4-mapped IPv6 antes de publicar a instalação.
+As duas portas são configuráveis. O serviço pode ser iniciado com binds IPv4 ou IPv6. O padrão [::] usa o comportamento dual-stack do sistema operacional; confirme que o host aceita IPv4-mapped IPv6 antes de publicar a instalação. Quando o socket UDP usa um bind curinga, configure também o IP público da VPS com --udp-advertise-ip. Esse é o endereço que os clientes recebem em Welcome; não é o IP do cliente.
 
 ## Segurança do canal de controle
 
@@ -44,7 +44,7 @@ Configure o token no ambiente do serviço:
 
 ~~~bash
 export SCREENFLOW_COORDINATOR_TOKEN="$(openssl rand -hex 32)"
-./target/release/screenflow-coordinator
+./target/release/screenflow-coordinator --udp-advertise-ip 189.12.83.71
 ~~~
 
 Para verificar as opções:
