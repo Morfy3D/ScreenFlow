@@ -11,10 +11,10 @@ concurrency:
 on:
   push:
     branches: [main]
-    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1"]
+    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1", "tests/ScreenFlow.Interop/**"]
   pull_request:
     branches: [main]
-    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1"]
+    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1", "tests/ScreenFlow.Interop/**"]
   workflow_dispatch:
 
 jobs:
@@ -39,6 +39,18 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-ffmpeg.ps1
+      # A versão em C# (1.8.5) do outro lado dos testes de sessão: o ViewerSession de verdade, sem janela, com o FFmpeg
+      # ao lado (onde a 1.8.5 procura).
+      - name: .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build C# interop
+        shell: pwsh
+        working-directory: .
+        run: |
+          dotnet build tests/ScreenFlow.Interop --configuration Release --output interop-bin
+          Copy-Item third_party/ffmpeg/bin -Destination interop-bin/ffmpeg -Recurse
       - name: Clippy
         run: cargo clippy --workspace --all-targets --release -- -D warnings
       - name: Build
@@ -48,4 +60,5 @@ jobs:
         timeout-minutes: 30
         env:
           SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
+          SCREENFLOW_CSHARP_INTEROP: ${{ github.workspace }}\interop-bin\ScreenFlow.Interop.exe
         run: cargo test --workspace --release --no-fail-fast
