@@ -1,0 +1,63 @@
+//! O que dá para conferir no Windows sem uma saída de som (o CI não tem): a tabela de processos, a versão do Windows, a
+//! leitura das sessões de som e o registro do aviso de troca de saída. As capturas só passam por um teste de fumaça:
+//! abrir e fechar sem travar nem derrubar o processo; que o som chega certo ainda não foi testado.
+
+#![cfg(windows)]
+
+use screenflow_session::system_audio::PcmCapture;
+use screenflow_winaudio::capture::WasapiCapture;
+use screenflow_winaudio::watch::OutputWatcher;
+use screenflow_winaudio::{processes, sessions};
+use std::sync::mpsc;
+use std::time::Duration;
+
+#[test]
+fn the_process_table_has_this_process_with_its_exe_and_start_time() {
+    let table = processes::snapshot().unwrap();
+    let own = std::process::id() as i32;
+    let entry = table.get(&own).expect("este processo na tabela");
+    let exe = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase();
+    assert_eq!(entry.exe, exe);
+    assert!(entry.started_at > 0, "{}", entry.started_at);
+    assert!(table.contains_key(&entry.parent_id), "o pai ({}) na tabela", entry.parent_id);
+    let path = processes::image_path(own).expect("caminho do executável");
+    assert!(path.to_lowercase().ends_with(&exe), "{path}");
+}
+
+#[test]
+fn the_windows_version_comes_from_the_kernel_not_the_manifest() {
+    // O CI roda no Windows Server 2022 ou mais novo (build 20348+): sem manifesto, o GetVersionEx diria 6.2.
+    assert!(processes::process_loopback_supported());
+}
+
+#[test]
+fn sound_sessions_and_the_output_watcher_work_without_a_sound_card() {
+    let found = sessions::scan().expect("sessões de som");
+    assert!(found.keys().all(|id| *id >= 0));
+    let watcher = OutputWatcher::new(Box::new(|| {}));
+    assert!(watcher.registered());
+    drop(watcher);
+}
+
+/// Abre, liga e fecha numa thread com tempo limite: falhar é aceito (não há saída de som), travar ou cair não.
+fn smoke(name: &str, open: fn() -> Result<WasapiCapture, String>) {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome = open().and_then(|mut capture| {
+            capture.start(Box::new(|_| {}), Box::new(|_| {}))?;
+            std::thread::sleep(Duration::from_millis(100));
+            drop(capture);
+            Ok(())
+        });
+        let _ = sender.send(outcome);
+    });
+    let outcome = receiver.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{name}: travou"));
+    eprintln!("{name}: {outcome:?}");
+}
+
+#[test]
+fn smoke_test_of_the_captures() {
+    smoke("loopback normal", WasapiCapture::default_loopback);
+    smoke("tudo menos este processo", || WasapiCapture::excluding_process(std::process::id()));
+    smoke("só este processo", || WasapiCapture::only_process(std::process::id()));
+}
