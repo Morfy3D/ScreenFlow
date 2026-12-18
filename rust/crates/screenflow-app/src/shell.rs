@@ -297,7 +297,7 @@ impl Shell {
         ];
         for (section, g, label) in items {
             let row = Rect::from_min_size(pos2(rect.min.x + 8.0, y + 1.0), vec2(rect.width() - 17.0, 34.0));
-            let checked = model.home_section == section;
+            let checked = model.home_section == section && !model.direct.iter().any(|row| row.selected);
             if home_nav_item(ui, theme, row, g, label, checked).clicked() {
                 self.actions.push(Action::HomeSection(section));
             }

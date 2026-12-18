@@ -6,7 +6,7 @@ use crate::pages::chat::ChatAction;
 use crate::shell::{Action, Shell};
 use crate::theme::{Mode, Theme, tokens};
 use crate::demo;
-use crate::model::{Message, Model};
+use crate::model::{ChatView, Message, Model};
 use crate::pages::settings::{self, Nav, SettingsAction};
 use screenflow_settings::settings::SettingsStore;
 use egui::{CursorIcon, Pos2, Rect, ResizeDirection, ViewportCommand};
@@ -126,11 +126,22 @@ impl Desktop {
                 Action::OpenDirect => self.model.showing_direct = true,
                 Action::HomeSection(section) => {
                     let model = &mut self.model;
+                    for row in &mut model.direct {
+                        row.selected = false;
+                    }
                     crate::pages::home::select_section(&mut model.home, &mut model.home_section, section);
                 }
                 Action::OpenConversation(id) => {
                     for row in &mut self.model.direct {
                         row.selected = row.id == id;
+                    }
+                    // Por enquanto com a conversa de demonstração: as mensagens diretas cifradas entram com o serviço da sala.
+                    if let Some(row) = self.model.direct.iter_mut().find(|row| row.id == id) {
+                        row.unread = 0;
+                        let row = row.clone();
+                        let show_people = self.model.direct_chat.show_people;
+                        self.model.direct_chat = crate::demo::direct_chat(&row, &self.model.me);
+                        self.model.direct_chat.show_people = show_people;
                     }
                 }
                 Action::OpenServer(id) => {
@@ -166,33 +177,47 @@ impl Desktop {
     }
 }
 
+/// Por enquanto com os dados de demonstração: a mensagem escrita entra só na lista desta janela (numa mensagem direta,
+/// esperando a pessoa, porque ainda nada sai deste PC).
+fn push_local(chat: &mut ChatView, me: &crate::model::Me, text: String) {
+    let follows = chat.messages.last().is_some_and(|m| m.mine);
+    let direct = chat.direct.is_some();
+    if direct {
+        for message in &mut chat.messages {
+            message.delivery = None;
+        }
+    }
+    chat.messages.push(Message {
+        id: format!("local{}", chat.messages.len()),
+        author: me.name.clone(),
+        palette: me.palette,
+        mine: true,
+        time_text: "agora".into(),
+        show_header: !follows,
+        body: text,
+        delivery: direct.then_some(crate::model::Delivery::Pending),
+        ..Default::default()
+    });
+}
+
 impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         resize_borders(&ctx);
         self.shell.show(ui, &mut self.model, |ui, theme, gradients, model| {
-            if model.showing_direct {
+            let direct_open = model.direct.iter().any(|row| row.selected);
+            if model.showing_direct && !direct_open {
                 for action in crate::pages::home::show(ui, theme, gradients, &mut model.home) {
                     if let crate::pages::home::HomeAction::Tab(tab) = action {
                         crate::pages::home::select_tab(&mut model.home, &mut model.home_section, tab);
                     }
                 }
             } else {
-                // Por enquanto com os dados de demonstração: a mensagem escrita entra só na lista desta janela.
-                for action in crate::pages::chat::show(ui, theme, gradients, &mut model.chat) {
+                let me = model.me.clone();
+                let chat = if model.showing_direct { &mut model.direct_chat } else { &mut model.chat };
+                for action in crate::pages::chat::show(ui, theme, gradients, chat) {
                     if let ChatAction::Send(text) = action {
-                        let me = model.me.clone();
-                        let follows = model.chat.messages.last().is_some_and(|m| m.mine);
-                        model.chat.messages.push(Message {
-                            id: format!("local{}", model.chat.messages.len()),
-                            author: me.name,
-                            palette: me.palette,
-                            mine: true,
-                            time_text: "agora".into(),
-                            show_header: !follows,
-                            body: text,
-                            ..Default::default()
-                        });
+                        push_local(chat, &me, text);
                     }
                 }
             }

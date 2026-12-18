@@ -1,7 +1,7 @@
 //! Dados de demonstração (como `DemoData.cs`): servidores, conversas e você, para as fotos das telas e os testes.
 
 use crate::model::{
-    Activity, ChatView, Connection, DirectRow, FriendRow, FriendState, Home, HomeSection, Me, MemberGroup, MemberRow, Message, Model, RailServer, ServerView, StreamRow, Suggestion, TextChannel, VoiceChannel,
+    Activity, ChatView, Connection, Delivery, DirectPerson, DirectRow, FriendRow, FriendState, Home, HomeSection, Me, MemberGroup, MemberRow, Message, Model, RailServer, ServerView, StreamRow, Suggestion, TextChannel, VoiceChannel,
     VoiceDock, VoiceMember,
 };
 use crate::ui::avatar::Status;
@@ -50,6 +50,7 @@ pub fn model() -> Model {
         voice: None,
         chat: chat(),
         settings: Default::default(),
+        direct_chat: ChatView::default(),
     }
 }
 
@@ -104,6 +105,44 @@ pub fn chat() -> ChatView {
                 member("diego", "Diego", 3, "Online · na voz: Valorant"),
             ],
         }],
+        ..Default::default()
+    }
+}
+
+/// A mensagem direta com `row`, como na foto "mensagens diretas" da 1.8.5.
+pub fn direct_chat(row: &DirectRow, me: &Me) -> ChatView {
+    let message = |id: &str, mine: bool, time: &str, body: &str, header: bool| Message {
+        id: id.into(),
+        author: if mine { me.name.clone() } else { row.name.clone() },
+        palette: if mine { me.palette } else { row.palette },
+        mine,
+        time_text: time.into(),
+        body: body.into(),
+        show_header: header,
+        ..Default::default()
+    };
+    let mut first = message("dm1", false, "20:41", "Ei, você vai transmitir a ranqueada hoje?", true);
+    first.day_text = "18 de dezembro de 2026".into();
+    let mut last = message("dm6", true, "20:47", "Só um minuto que já te passo", false);
+    last.delivery = Some(Delivery::Sent);
+    ChatView {
+        title: row.name.clone(),
+        messages: vec![
+            first,
+            message("dm2", true, "20:43", "Vou sim, lá pelas 21h. Quer entrar na voz junto?", true),
+            message("dm3", false, "20:44", "Bora! Me chama quando abrir 🎮", true),
+            message("dm4", false, "20:44", "E me passa aquela config do OBS depois", false),
+            message("dm5", true, "20:47", "Fechado, mando aqui mesmo", true),
+            last,
+        ],
+        direct: Some(DirectPerson {
+            name: row.name.clone(),
+            palette: row.palette,
+            online: row.online,
+            status_text: if row.online { row.status_text.clone() } else { "Offline · a mensagem vai quando ela aparecer".into() },
+            has_key: true,
+            safety_code: "48213 09377 55120 77301".into(),
+        }),
         ..Default::default()
     }
 }

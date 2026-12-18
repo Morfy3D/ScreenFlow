@@ -16,29 +16,44 @@ pub fn save_png(image: &egui::ColorImage, path: &Path) -> Result<(), String> {
     buffer.save(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// O centro da janela numa cena.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Center {
+    /// O Início (Amigos).
+    Home,
+    /// A sala da rede (canais e chat), com a voz conectada.
+    Server,
+    /// A mensagem direta com a primeira pessoa da coluna, com a voz conectada.
+    Direct,
+    /// A mesma mensagem direta com o cartão da pessoa aberto à direita.
+    DirectProfile,
+}
+
 /// Uma cena: o nome do arquivo, o modo, a cor do tema e o que muda nos dados de demonstração.
 struct Scene {
     name: &'static str,
     mode: Mode,
     color: Option<&'static str>,
-    /// Abre a sala da rede (canais e chat) em vez do Início, com a voz conectada.
-    server: bool,
+    /// O que fica no centro da janela.
+    center: Center,
     /// Abre as Configurações por cima, no item dado.
     settings: Option<Nav>,
 }
 
-const SCENES: [Scene; 11] = [
-    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, server: false, settings: None },
-    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, server: false, settings: None },
-    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), server: false, settings: None },
-    Scene { name: "04-chat-da-rede", mode: Mode::Dark, color: None, server: true, settings: None },
-    Scene { name: "05-chat-tema-claro", mode: Mode::Light, color: None, server: true, settings: None },
-    Scene { name: "06-configuracoes", mode: Mode::Dark, color: None, server: false, settings: Some(Nav::Stream) },
-    Scene { name: "07-configuracoes-perfil", mode: Mode::Light, color: None, server: false, settings: Some(Nav::Profile) },
-    Scene { name: "08-configuracoes-voz", mode: Mode::Dark, color: None, server: false, settings: Some(Nav::Voice) },
-    Scene { name: "09-configuracoes-player", mode: Mode::Dark, color: Some("azul"), server: false, settings: Some(Nav::Player) },
-    Scene { name: "10-configuracoes-servidor", mode: Mode::Dark, color: None, server: false, settings: Some(Nav::Server) },
-    Scene { name: "11-configuracoes-rede", mode: Mode::Light, color: None, server: false, settings: Some(Nav::Network) },
+const SCENES: [Scene; 13] = [
+    Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, center: Center::Home, settings: None },
+    Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, center: Center::Home, settings: None },
+    Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), center: Center::Home, settings: None },
+    Scene { name: "04-chat-da-rede", mode: Mode::Dark, color: None, center: Center::Server, settings: None },
+    Scene { name: "05-chat-tema-claro", mode: Mode::Light, color: None, center: Center::Server, settings: None },
+    Scene { name: "06-configuracoes", mode: Mode::Dark, color: None, center: Center::Home, settings: Some(Nav::Stream) },
+    Scene { name: "07-configuracoes-perfil", mode: Mode::Light, color: None, center: Center::Home, settings: Some(Nav::Profile) },
+    Scene { name: "08-configuracoes-voz", mode: Mode::Dark, color: None, center: Center::Home, settings: Some(Nav::Voice) },
+    Scene { name: "09-configuracoes-player", mode: Mode::Dark, color: Some("azul"), center: Center::Home, settings: Some(Nav::Player) },
+    Scene { name: "10-configuracoes-servidor", mode: Mode::Dark, color: None, center: Center::Home, settings: Some(Nav::Server) },
+    Scene { name: "11-configuracoes-rede", mode: Mode::Light, color: None, center: Center::Home, settings: Some(Nav::Network) },
+    Scene { name: "12-mensagens-diretas", mode: Mode::Dark, color: None, center: Center::Direct, settings: None },
+    Scene { name: "13-mensagem-direta-pessoa", mode: Mode::Light, color: None, center: Center::DirectProfile, settings: None },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
@@ -48,11 +63,24 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
         let ctx = egui::Context::default();
         let mut shell = Shell::new(&ctx, Theme::new(scene.mode, scene.color), icons.clone());
         let mut model = demo::model();
-        if scene.server {
-            model.showing_direct = false;
-            model.voice = Some(demo::voice_dock());
-            if let Some(room) = model.servers.first_mut() {
-                room.selected = true;
+        match scene.center {
+            Center::Home => {}
+            Center::Server => {
+                model.showing_direct = false;
+                model.voice = Some(demo::voice_dock());
+                if let Some(room) = model.servers.first_mut() {
+                    room.selected = true;
+                }
+            }
+            Center::Direct | Center::DirectProfile => {
+                model.voice = Some(demo::voice_dock());
+                if let Some(row) = model.direct.first_mut() {
+                    row.selected = true;
+                    row.unread = 0;
+                    let row = row.clone();
+                    model.direct_chat = demo::direct_chat(&row, &model.me);
+                    model.direct_chat.show_people = scene.center == Center::DirectProfile;
+                }
             }
         }
         let mut images = crate::pages::settings::Images::default();
@@ -65,10 +93,12 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
         }
         let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| {
             shell.show(ui, &mut model, |ui, theme, gradients, model| {
-                if model.showing_direct {
-                    crate::pages::home::show(ui, theme, gradients, &mut model.home);
-                } else {
+                if !model.showing_direct {
                     crate::pages::chat::show(ui, theme, gradients, &mut model.chat);
+                } else if model.direct.iter().any(|row| row.selected) {
+                    crate::pages::chat::show(ui, theme, gradients, &mut model.direct_chat);
+                } else {
+                    crate::pages::home::show(ui, theme, gradients, &mut model.home);
                 }
             });
             if model.settings.open {

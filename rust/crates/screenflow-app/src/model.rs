@@ -128,6 +128,8 @@ pub struct Model {
     pub voice: Option<VoiceDock>,
     /// A conversa aberta no centro (canal ou mensagem direta) e a coluna dos membros.
     pub chat: ChatView,
+    /// A mensagem direta aberta (no lugar do Início, quando há uma pessoa escolhida na coluna).
+    pub direct_chat: ChatView,
     /// A janela de Configurações (fechada até o botão da engrenagem).
     pub settings: crate::pages::settings::SettingsView,
 }
@@ -145,6 +147,30 @@ pub struct ChatView {
     pub show_people: bool,
     pub activity: Option<Activity>,
     pub groups: Vec<MemberGroup>,
+    /// A conversa é uma mensagem direta: o topo mostra a pessoa e a coluna da direita vira o cartão dela.
+    pub direct: Option<DirectPerson>,
+}
+
+/// A pessoa de uma mensagem direta (o topo e o `DirectProfileCard`).
+#[derive(Clone, Debug, Default)]
+pub struct DirectPerson {
+    pub name: String,
+    pub palette: usize,
+    pub online: bool,
+    /// "Online em Amigos do CS", "Offline · a mensagem vai quando ela aparecer".
+    pub status_text: String,
+    /// A conversa tem a chave das duas pessoas (é cifrada).
+    pub has_key: bool,
+    /// O código de segurança para conferir com a pessoa; vazio enquanto não há chave.
+    pub safety_code: String,
+}
+
+/// Onde está a minha mensagem direta (`DeliveryState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Pending,
+    Sent,
+    Delivered,
 }
 
 /// Uma mensagem do chat (`ChatMessageRow`).
@@ -170,6 +196,8 @@ pub struct Message {
     pub image: Option<(f32, f32)>,
     pub pinned: bool,
     pub mentions_me: bool,
+    /// Só nas minhas mensagens diretas: a linha "Enviada"/"Entregue" embaixo da última.
+    pub delivery: Option<Delivery>,
 }
 
 /// O cartão de atividade no topo da coluna dos membros (quem está transmitindo).

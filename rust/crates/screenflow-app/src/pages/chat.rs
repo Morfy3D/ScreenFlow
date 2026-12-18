@@ -2,7 +2,7 @@
 //! canal e a busca, as mensagens agrupadas por autor com a linha do dia, a caixa de escrever e, à direita, a atividade e
 //! as pessoas agrupadas pelo cargo.
 
-use crate::model::{ChatView, MemberRow, Message};
+use crate::model::{ChatView, Delivery, DirectPerson, MemberRow, Message};
 use crate::shell::PEOPLE_WIDTH;
 use crate::theme::{Theme, tokens};
 use crate::ui::avatar::{self, Avatar};
@@ -31,6 +31,8 @@ pub enum ChatAction {
     OpenProfile(String),
     MessageMember(String),
     WatchActivity,
+    /// "Apagar a conversa deste PC" no cartão da pessoa.
+    RemoveConversation,
 }
 
 /// Ícones da conversa.
@@ -41,6 +43,10 @@ mod g {
     pub const REPLY: &str = "\u{E97A}";
     pub const SEND: &str = "\u{E724}";
     pub const MESSAGE: &str = "\u{E8BD}";
+    pub const LOCK: &str = "\u{E72E}";
+    pub const PENDING: &str = "\u{E823}";
+    pub const SENT: &str = "\u{E73E}";
+    pub const DELIVERED: &str = "\u{E930}";
 }
 
 /// Desenha a conversa e, se aberta, a coluna dos membros na caixa toda.
@@ -52,25 +58,72 @@ pub fn show(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, chat: &mut Ch
     ui.painter().rect_filled(card, 0.0, solid(theme, "ChatGlass"));
 
     let header = Rect::from_min_size(card.min, vec2(card.width(), 48.0));
-    self::header(ui, theme, header, chat, &mut actions);
+    self::header(ui, theme, gradients, header, chat, &mut actions);
     widgets::divider(ui, theme, Rect::from_min_size(pos2(header.min.x, header.max.y - 1.0), vec2(header.width(), 1.0)));
 
     let composer_height = 1.0 + 12.0 + 42.0 + 10.0;
     let composer = Rect::from_min_max(pos2(card.min.x, card.max.y - composer_height), card.max);
     let list = Rect::from_min_max(pos2(card.min.x, header.max.y), pos2(card.max.x, composer.min.y));
-    messages(ui, theme, gradients, list, &chat.messages, &mut actions);
+    messages(ui, theme, gradients, list, chat, &mut actions);
     self::composer(ui, theme, gradients, composer, chat, &mut actions);
 
     if let Some(people) = people {
-        self::people(ui, theme, gradients, people, chat, &mut actions);
+        match &chat.direct {
+            Some(person) => profile(ui, theme, gradients, people, person, &mut actions),
+            None => self::people(ui, theme, gradients, people, chat, &mut actions),
+        }
     }
     actions
 }
 
 // ───────────────────────── Topo ─────────────────────────
 
-fn header(ui: &mut Ui, theme: &Theme, rect: Rect, chat: &mut ChatView, actions: &mut Vec<ChatAction>) {
+/// O botão que abre e fecha a coluna da direita, aceso enquanto ela está aberta.
+fn people_toggle(ui: &mut Ui, theme: &Theme, toggle: Rect, chat: &mut ChatView, tooltip: &str, actions: &mut Vec<ChatAction>) {
+    if chat.show_people {
+        ui.painter().rect_filled(toggle, 10.0, solid(theme, "AccentSoft"));
+        ui.painter().rect_stroke(toggle, 10.0, Stroke::new(1.0, solid(theme, "AccentBorder")), egui::StrokeKind::Inside);
+    }
+    let toggle_ink = chat.show_people.then(|| solid(theme, "AccentText"));
+    if widgets::icon_button_ink(ui, theme, toggle, glyph::PEOPLE, 14.0, tooltip, toggle_ink).clicked() {
+        chat.show_people = !chat.show_people;
+        actions.push(ChatAction::TogglePeople);
+    }
+}
+
+/// O topo de uma mensagem direta: a foto pequena com a bolinha, o nome e "cifrada · onde está". Sem fixadas, conversas,
+/// avisos nem busca: só o botão do cartão da pessoa.
+fn direct_header(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, inner: Rect, chat: &mut ChatView, actions: &mut Vec<ChatAction>) {
+    let cy = inner.center().y;
+    let toggle = Rect::from_min_size(pos2(inner.max.x - 32.0, cy - 16.0), vec2(32.0, 32.0));
+    people_toggle(ui, theme, toggle, chat, "Mostrar ou esconder quem é a pessoa da conversa", actions);
+    let limit = toggle.min.x - 8.0;
+    let Some(person) = &chat.direct else { return };
+    let face = Rect::from_min_size(pos2(inner.min.x, cy - 11.0), vec2(22.0, 22.0));
+    avatar::paint(ui.painter(), gradients, face, &Avatar { name: &person.name, palette: person.palette, photo: None, font_size: 9.0 });
+    let status = if person.online { avatar::Status::Online } else { avatar::Status::Invisible };
+    avatar::status_dot(ui.painter(), theme, face, status, "ChatGlass", 8.0, 2.0);
+    let title_x = face.max.x + 9.0;
+    let title = widgets::text_trimmed(ui, pos2(title_x, cy - 9.5), &person.name, font(14.5, Weight::DisplayBold), solid(theme, "Text"), 220.0f32.min(limit - title_x));
+    let topic = if person.has_key { format!("cifrada · {}", person.status_text) } else { person.status_text.clone() };
+    let mut x = title.max.x + 12.0;
+    let subtle = solid(theme, "TextSubtle");
+    if person.has_key {
+        let lock = widgets::text(ui, pos2(x, cy), Align2::LEFT_CENTER, g::LOCK, icon(11.0), subtle);
+        x = lock.max.x + 5.0;
+    }
+    if limit - x > 20.0 {
+        let r = widgets::text_trimmed(ui, pos2(x, cy - 8.0), &topic, font(12.0, Weight::Regular), subtle, limit - x);
+        widgets::hit(ui, r).on_hover_text(&topic);
+    }
+}
+
+fn header(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, chat: &mut ChatView, actions: &mut Vec<ChatAction>) {
     let inner = Rect::from_min_max(pos2(rect.min.x + 16.0, rect.min.y), pos2(rect.max.x - 12.0, rect.max.y));
+    if chat.direct.is_some() {
+        direct_header(ui, theme, gradients, inner, chat, actions);
+        return;
+    }
     let cy = inner.center().y;
     // A direita: fixadas, conversas, avisos, membros e a busca.
     let search = Rect::from_min_size(pos2(inner.max.x - 170.0, cy - 15.0), vec2(170.0, 30.0));
@@ -84,15 +137,7 @@ fn header(ui: &mut Ui, theme: &Theme, rect: Rect, chat: &mut ChatView, actions: 
     let notify = button(32.0);
     let threads = button(32.0);
     let pins = button(32.0);
-    if chat.show_people {
-        ui.painter().rect_filled(toggle, 10.0, solid(theme, "AccentSoft"));
-        ui.painter().rect_stroke(toggle, 10.0, Stroke::new(1.0, solid(theme, "AccentBorder")), egui::StrokeKind::Inside);
-    }
-    let toggle_ink = chat.show_people.then(|| solid(theme, "AccentText"));
-    if widgets::icon_button_ink(ui, theme, toggle, glyph::PEOPLE, 14.0, "Lista de membros", toggle_ink).clicked() {
-        chat.show_people = !chat.show_people;
-        actions.push(ChatAction::TogglePeople);
-    }
+    people_toggle(ui, theme, toggle, chat, "Lista de membros", actions);
     if widgets::icon_button(ui, theme, notify, glyph::BELL, 14.0, "Avisos deste canal").clicked() {
         actions.push(ChatAction::Notifications);
     }
@@ -124,13 +169,21 @@ fn layout(ui: &Ui, value: &str, font: FontId, fill: Color32, width: f32) -> Arc<
     ui.fonts_mut(|f| f.layout(value.to_string(), font, fill, width.max(1.0)))
 }
 
-fn messages(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, messages: &[Message], actions: &mut Vec<ChatAction>) {
+fn messages(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, chat: &ChatView, actions: &mut Vec<ChatAction>) {
     ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
         ui.set_clip_rect(rect);
         egui::ScrollArea::vertical().id_salt("mensagens").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            if let Some(person) = &chat.direct {
+                if person.has_key {
+                    lock_line(ui, theme, rect);
+                }
+                if chat.messages.is_empty() {
+                    direct_empty(ui, theme, rect, &person.name);
+                }
+            }
             ui.add_space(8.0);
-            for message in messages {
+            for message in &chat.messages {
                 if !message.day_text.is_empty() {
                     day_line(ui, theme, rect, &message.day_text);
                 }
@@ -142,6 +195,41 @@ fn messages(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, m
             ui.add_space(10.0);
         });
     });
+}
+
+/// A linha de cima de uma conversa cifrada: o cadeado e "Esta conversa é cifrada…".
+fn lock_line(ui: &mut Ui, theme: &Theme, rect: Rect) {
+    let (slot, _) = ui.allocate_exact_size(vec2(rect.width(), 12.0 + 18.0), Sense::hover());
+    let cy = slot.min.y + 12.0 + 9.0;
+    let left = rect.min.x + 16.0 + 10.0;
+    ui.painter().text(pos2(left + 20.0, cy), Align2::CENTER_CENTER, g::LOCK, icon(14.0), solid(theme, "TextMuted"));
+    widgets::text(ui, pos2(left + 40.0 + 6.0, cy), Align2::LEFT_CENTER, "Esta conversa é cifrada com uma chave só de vocês dois.", font(14.0, Weight::Regular), solid(theme, "TextMuted"));
+}
+
+/// A conversa direta ainda sem mensagens.
+fn direct_empty(ui: &mut Ui, theme: &Theme, rect: Rect, name: &str) {
+    let width = rect.width() - 32.0;
+    let title = layout(ui, &format!("Começo da conversa com {name}"), font(20.0, Weight::DisplayBold), solid(theme, "Text"), width);
+    let text = format!("Só você e {name} leem esta conversa. Se a pessoa estiver offline, a mensagem fica guardada e vai sozinha quando ela aparecer.");
+    let body = layout(ui, &text, font(13.5, Weight::Regular), solid(theme, "TextMuted"), width.min(560.0));
+    let (slot, _) = ui.allocate_exact_size(vec2(rect.width(), 24.0 + title.size().y + 6.0 + body.size().y + 8.0), Sense::hover());
+    let x = rect.min.x + 16.0;
+    let title_h = title.size().y;
+    ui.painter().galley(pos2(x, slot.min.y + 24.0), title, Color32::PLACEHOLDER);
+    ui.painter().galley(pos2(x, slot.min.y + 24.0 + title_h + 6.0), body, Color32::PLACEHOLDER);
+}
+
+/// O texto e a dica da linha embaixo da minha mensagem direta.
+pub fn delivery_text(delivery: Delivery) -> (&'static str, &'static str, &'static str) {
+    match delivery {
+        Delivery::Pending => (
+            g::PENDING,
+            "Esperando a pessoa aparecer",
+            "A pessoa não está em nenhuma sala ou servidor agora: a mensagem fica guardada e vai sozinha quando ela aparecer.",
+        ),
+        Delivery::Sent => (g::SENT, "Enviada", "Saiu deste PC; falta a outra pessoa confirmar que recebeu."),
+        Delivery::Delivered => (g::DELIVERED, "Entregue", "A outra pessoa recebeu."),
+    }
 }
 
 /// A linha do dia: um traço, a data e outro traço.
@@ -174,6 +262,9 @@ fn message_row(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect
     }
     if let Some((_, h)) = message.image {
         height += 4.0 + h + 6.0;
+    }
+    if message.delivery.is_some() {
+        height += 16.0 + 4.0;
     }
     let height = height.max(if message.show_header { 40.0 } else { 0.0 });
     let (slot, response) = ui.allocate_exact_size(vec2(rect.width(), height), Sense::click());
@@ -233,6 +324,14 @@ fn message_row(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect
         if response.clicked() {
             actions.push(ChatAction::OpenImage(message.id.clone()));
         }
+        y += 4.0 + h + 6.0;
+    }
+    if let Some(delivery) = message.delivery {
+        let (mark, label, hint) = delivery_text(delivery);
+        let cy = y + 8.0;
+        let m = widgets::text(ui, pos2(left, cy), Align2::LEFT_CENTER, mark, icon(11.0), solid(theme, "TextSubtle"));
+        let t = widgets::text(ui, pos2(m.max.x + 6.0, cy), Align2::LEFT_CENTER, label, font(11.5, Weight::Regular), solid(theme, "TextSubtle"));
+        widgets::hit(ui, m.union(t)).on_hover_text(hint);
     }
     // As ferramentas ao passar o mouse: reagir e responder.
     if hovered || ui.rect_contains_pointer(slot) {
@@ -288,7 +387,10 @@ fn composer(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, c
     }
     let field = Rect::from_min_max(pos2(attach.max.x + 2.0, row.min.y), pos2(stickers.min.x - 2.0, row.max.y));
     let id = ui.scope_id().with("escrever");
-    let placeholder = format!("Conversar em #{}", chat.title);
+    let placeholder = match &chat.direct {
+        Some(person) => format!("Mensagem para {}", person.name),
+        None => format!("Conversar em #{}", chat.title),
+    };
     let edit = egui::TextEdit::singleline(&mut chat.composer)
         .id(id)
         .frame(egui::Frame::NONE)
@@ -410,4 +512,84 @@ fn member_row(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, left: f32, 
     } else if response.clicked() && !member.offline {
         actions.push(ChatAction::OpenProfile(member.id.clone()));
     }
+}
+
+// ───────────────────────── Cartão da pessoa (mensagem direta) ─────────────────────────
+
+/// A coluna da direita numa mensagem direta (`DirectProfileCard`): a foto, o nome, onde está e o código de segurança.
+fn profile(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, person: &DirectPerson, actions: &mut Vec<ChatAction>) {
+    ui.painter().rect_filled(rect, 0.0, solid(theme, "PanelGlass"));
+    widgets::divider(ui, theme, Rect::from_min_size(rect.min, vec2(1.0, rect.height())));
+    let inner = Rect::from_min_max(pos2(rect.min.x + 1.0, rect.min.y), rect.max);
+    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+        ui.set_clip_rect(inner);
+        egui::ScrollArea::vertical().id_salt("pessoa").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let left = inner.min.x + 20.0;
+            let width = inner.width() - 40.0;
+            let cx = inner.center().x;
+            ui.add_space(24.0);
+            let (slot, _) = ui.allocate_exact_size(vec2(inner.width(), 72.0), Sense::hover());
+            let face = Rect::from_center_size(pos2(cx, slot.center().y), vec2(72.0, 72.0));
+            avatar::paint(ui.painter(), gradients, face, &Avatar { name: &person.name, palette: person.palette, photo: None, font_size: 26.0 });
+            let status = if person.online { avatar::Status::Online } else { avatar::Status::Invisible };
+            avatar::status_dot(ui.painter(), theme, face, status, "Surface", 20.0, 3.5);
+            ui.add_space(12.0);
+            let (slot, _) = ui.allocate_exact_size(vec2(inner.width(), 24.0), Sense::hover());
+            let name_w = widgets::text_width(ui, &person.name, font(17.0, Weight::SemiBold)).min(width);
+            widgets::text_trimmed(ui, pos2(cx - name_w / 2.0, slot.min.y), &person.name, font(17.0, Weight::SemiBold), solid(theme, "Text"), width);
+            ui.add_space(3.0);
+            centered(ui, theme, inner, &person.status_text, width);
+            ui.add_space(20.0);
+            {
+                let value = if person.safety_code.is_empty() { "Aparece quando a pessoa entrar com o ScreenFlow 1.5.0." } else { &person.safety_code };
+                let code = layout(ui, value, egui::FontId::monospace(15.0), solid(theme, "Text"), width - 28.0);
+                let note = layout(
+                    ui,
+                    "Confira com a pessoa por voz ou pessoalmente: se o código for igual nos dois PCs, ninguém está no meio da conversa.",
+                    font(tokens::FONT_SIZE_CAPTION, Weight::Regular),
+                    solid(theme, "TextSubtle"),
+                    width - 28.0,
+                );
+                let h = 12.0 + 18.0 + 9.0 + code.size().y + 7.0 + note.size().y + 12.0;
+                let (slot, _) = ui.allocate_exact_size(vec2(inner.width(), h), Sense::hover());
+                let card = Rect::from_min_size(pos2(left, slot.min.y), vec2(width, h));
+                ui.painter().rect(card, 10.0, solid(theme, "SurfaceSunken"), Stroke::new(1.0, solid(theme, "Divider")), egui::StrokeKind::Inside);
+                let x = card.min.x + 14.0;
+                let mut y = card.min.y + 12.0;
+                let shield = widgets::text(ui, pos2(x, y + 9.0), Align2::LEFT_CENTER, g::LOCK, icon(13.0), solid(theme, "Success"));
+                widgets::text(ui, pos2(shield.max.x + 8.0, y + 9.0), Align2::LEFT_CENTER, "Código de segurança", font(14.0, Weight::SemiBold), solid(theme, "Text"));
+                y += 18.0 + 9.0;
+                let code_h = code.size().y;
+                ui.painter().galley(pos2(x, y), code, Color32::PLACEHOLDER);
+                y += code_h + 7.0;
+                ui.painter().galley(pos2(x, y), note, Color32::PLACEHOLDER);
+                ui.add_space(14.0);
+            }
+            let text = "As mensagens vão cifradas só para a pessoa, por qualquer servidor em que vocês dois estejam, e ficam guardadas cifradas neste PC.";
+            let note = layout(ui, text, font(tokens::FONT_SIZE_CAPTION, Weight::Regular), solid(theme, "TextSubtle"), width - 4.0);
+            let (slot, _) = ui.allocate_exact_size(vec2(inner.width(), note.size().y), Sense::hover());
+            ui.painter().galley(pos2(left + 2.0, slot.min.y), note, Color32::PLACEHOLDER);
+            ui.add_space(16.0);
+            let (slot, _) = ui.allocate_exact_size(vec2(inner.width(), 32.0), Sense::hover());
+            let button = Rect::from_min_size(pos2(left, slot.min.y), vec2(width, 32.0));
+            if widgets::ghost_button(ui, theme, button, "Apagar a conversa deste PC", 12.5).clicked() {
+                actions.push(ChatAction::RemoveConversation);
+            }
+            ui.add_space(20.0);
+        });
+    });
+}
+
+/// Um texto pequeno centralizado, quebrando linha.
+fn centered(ui: &mut Ui, theme: &Theme, inner: Rect, text: &str, width: f32) {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(font(tokens::FONT_SIZE_CAPTION, Weight::Regular), solid(theme, "TextSubtle")),
+    );
+    job.wrap.max_width = width;
+    job.halign = egui::Align::Center;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let (slot, _) = ui.allocate_exact_size(vec2(inner.width(), galley.size().y), Sense::hover());
+    ui.painter().galley(pos2(inner.center().x, slot.min.y), galley, Color32::PLACEHOLDER);
 }
