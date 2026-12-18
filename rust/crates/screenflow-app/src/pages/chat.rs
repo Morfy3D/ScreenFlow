@@ -355,6 +355,7 @@ fn composer(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, c
     widgets::divider(ui, theme, Rect::from_min_size(rect.min, vec2(rect.width(), 1.0)));
     let boxed = Rect::from_min_max(pos2(rect.min.x + 16.0, rect.min.y + 1.0 + 12.0), pos2(rect.max.x - 16.0, rect.min.y + 1.0 + 12.0 + 42.0));
     ui.painter().rect_filled(boxed, 10.0, solid(theme, "SurfaceRaised"));
+    chat.composer_row = Some(boxed);
     let row = Rect::from_min_max(boxed.min + vec2(6.0, 4.0), boxed.max - vec2(6.0, 4.0));
     let cy = row.center().y;
     let at = |x: f32| Rect::from_min_size(pos2(x, cy - 17.0), vec2(34.0, 34.0));

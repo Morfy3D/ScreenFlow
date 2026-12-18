@@ -51,6 +51,7 @@ pub fn model() -> Model {
         chat: chat(),
         settings: Default::default(),
         direct_chat: ChatView::default(),
+        stickers: Default::default(),
     }
 }
 

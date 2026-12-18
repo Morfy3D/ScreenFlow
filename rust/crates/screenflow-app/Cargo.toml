@@ -18,6 +18,7 @@ screenflow-media = { path = "../screenflow-media" }
 screenflow-room = { path = "../screenflow-room" }
 screenflow-settings = { path = "../screenflow-settings" }
 screenflow-net = { path = "../screenflow-net" }
+uuid = "1"
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }

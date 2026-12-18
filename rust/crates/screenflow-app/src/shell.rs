@@ -45,6 +45,8 @@ pub struct Shell {
     gradients: Gradients,
     logos: Logos,
     pub actions: Vec<Action>,
+    /// Onde ficou "Pacotes de figurinhas" no último quadro (o painel abre ao lado).
+    pub sticker_item: Option<Rect>,
 }
 
 impl Shell {
@@ -52,7 +54,7 @@ impl Shell {
     pub fn new(ctx: &Context, theme: Theme, icons: Option<Vec<u8>>) -> Self {
         ctx.set_fonts(fonts::definitions(icons));
         ui::apply_style(ctx, &theme);
-        Shell { theme, gradients: Gradients::default(), logos: Logos::default(), actions: Vec::new() }
+        Shell { theme, gradients: Gradients::default(), logos: Logos::default(), actions: Vec::new(), sticker_item: None }
     }
 
     /// Troca o tema (as texturas dos degradês são refeitas).
@@ -298,6 +300,9 @@ impl Shell {
         for (section, g, label) in items {
             let row = Rect::from_min_size(pos2(rect.min.x + 8.0, y + 1.0), vec2(rect.width() - 17.0, 34.0));
             let checked = model.home_section == section && !model.direct.iter().any(|row| row.selected);
+            if section == HomeSection::Stickers {
+                self.sticker_item = Some(row);
+            }
             if home_nav_item(ui, theme, row, g, label, checked).clicked() {
                 self.actions.push(Action::HomeSection(section));
             }

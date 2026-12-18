@@ -4,7 +4,9 @@
 use crate::shell::Shell;
 use crate::theme::{Mode, Theme};
 use crate::pages::settings::Nav;
-use crate::{demo, snapshot};
+use crate::sticker_art::ArtCache;
+use crate::{demo, demo_stickers, snapshot};
+use screenflow_media::sticker_library::StickerLibrary;
 use screenflow_settings::settings::AppSettings;
 use std::path::Path;
 
@@ -27,6 +29,8 @@ enum Center {
     Direct,
     /// A mesma mensagem direta com o cartão da pessoa aberto à direita.
     DirectProfile,
+    /// O Início com o painel das figurinhas aberto (pelo item "Pacotes de figurinhas").
+    Stickers,
 }
 
 /// Uma cena: o nome do arquivo, o modo, a cor do tema e o que muda nos dados de demonstração.
@@ -40,7 +44,7 @@ struct Scene {
     settings: Option<Nav>,
 }
 
-const SCENES: [Scene; 13] = [
+const SCENES: [Scene; 14] = [
     Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, center: Center::Home, settings: None },
     Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, center: Center::Home, settings: None },
     Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), center: Center::Home, settings: None },
@@ -54,17 +58,22 @@ const SCENES: [Scene; 13] = [
     Scene { name: "11-configuracoes-rede", mode: Mode::Light, color: None, center: Center::Home, settings: Some(Nav::Network) },
     Scene { name: "12-mensagens-diretas", mode: Mode::Dark, color: None, center: Center::Direct, settings: None },
     Scene { name: "13-mensagem-direta-pessoa", mode: Mode::Light, color: None, center: Center::DirectProfile, settings: None },
+    Scene { name: "14-painel-de-figurinhas", mode: Mode::Dark, color: None, center: Center::Stickers, settings: None },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
 pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // As figurinhas de exemplo numa pasta temporária (como o modo de exemplo da versão em C#).
+    let folder = std::env::temp_dir().join(format!("ScreenFlow-capturas-figurinhas-{}", std::process::id()));
+    let library = StickerLibrary::new(&folder);
+    let reactions = demo_stickers::fill(&library);
     for scene in &SCENES {
         let ctx = egui::Context::default();
         let mut shell = Shell::new(&ctx, Theme::new(scene.mode, scene.color), icons.clone());
         let mut model = demo::model();
         match scene.center {
-            Center::Home => {}
+            Center::Home | Center::Stickers => {}
             Center::Server => {
                 model.showing_direct = false;
                 model.voice = Some(demo::voice_dock());
@@ -91,7 +100,9 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
             model.settings.open_with(&current, nav, "PC-SALA");
             model.settings.set_networks(&demo::networks());
         }
-        let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| {
+        let mut art = ArtCache::default();
+        let mut sticker_item = None;
+        let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 4, |ui| {
             shell.show(ui, &mut model, |ui, theme, gradients, model| {
                 if !model.showing_direct {
                     crate::pages::chat::show(ui, theme, gradients, &mut model.chat);
@@ -101,11 +112,24 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
                     crate::pages::home::show(ui, theme, gradients, &mut model.home);
                 }
             });
+            sticker_item = sticker_item.or(shell.sticker_item);
+            if scene.center == Center::Stickers
+                && let Some(item) = sticker_item
+            {
+                if !model.stickers.open {
+                    model.stickers.open_at(ui.ctx(), item.right_top() + egui::vec2(22.0, -26.0));
+                    model.stickers.tab = reactions.map(|id| id.simple().to_string());
+                    let heart = library.favorites().into_iter().find(|s| s.name == "coração batendo");
+                    model.stickers.preview = heart.map(|s| (s.id, 0.0));
+                }
+                shell.overlay(ui, |ui, theme, gradients| crate::pages::stickers::show(ui, theme, gradients, &mut model.stickers, &library, &mut art));
+            }
             if model.settings.open {
                 shell.overlay(ui, |ui, theme, gradients| crate::pages::settings::show(ui, theme, gradients, &mut images, &mut model.settings));
             }
         });
         save_png(&image, &dir.join(format!("{}.png", scene.name)))?;
     }
+    let _ = std::fs::remove_dir_all(&folder);
     Ok(SCENES.len())
 }

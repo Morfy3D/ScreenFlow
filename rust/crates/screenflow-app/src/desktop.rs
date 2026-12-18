@@ -8,6 +8,8 @@ use crate::theme::{Mode, Theme, tokens};
 use crate::demo;
 use crate::model::{ChatView, Message, Model};
 use crate::pages::settings::{self, Nav, SettingsAction};
+use crate::pages::stickers::{self, StickerAction};
+use screenflow_media::sticker_library::StickerLibrary;
 use screenflow_settings::settings::SettingsStore;
 use egui::{CursorIcon, Pos2, Rect, ResizeDirection, ViewportCommand};
 
@@ -33,6 +35,9 @@ struct Desktop {
     store: SettingsStore,
     images: settings::Images,
     machine: String,
+    /// As figurinhas deste PC (a mesma pasta da versão em C#) e as já abertas para a tela.
+    stickers: StickerLibrary,
+    art: crate::sticker_art::ArtCache,
 }
 
 impl Desktop {
@@ -43,7 +48,16 @@ impl Desktop {
         let shell = Shell::new(&cc.egui_ctx, theme, crate::ui::fonts::system_icons());
         let mut model = demo::model();
         model.me.name = store.current.device_name.clone();
-        Desktop { shell, model, store, images: settings::Images::default(), machine: screenflow_settings::dotnet::machine_name() }
+        let stickers = StickerLibrary::new(screenflow_settings::settings::data_directory().join("figurinhas"));
+        Desktop {
+            shell,
+            model,
+            store,
+            images: settings::Images::default(),
+            machine: screenflow_settings::dotnet::machine_name(),
+            stickers,
+            art: Default::default(),
+        }
     }
 
     fn settings_action(&mut self, ctx: &egui::Context, action: SettingsAction) {
@@ -115,6 +129,20 @@ impl Desktop {
         }
     }
 
+    /// O que foi pedido no painel das figurinhas. Por enquanto a figurinha escolhida só entra nas recentes: preparar na
+    /// caixa de escrever e mandar entram com o serviço da sala; criar e importar, com o criador de figurinhas.
+    fn sticker_action(&mut self, action: StickerAction) {
+        match action {
+            StickerAction::Pick(id) => self.stickers.mark_used(&id),
+            StickerAction::Favorite(id, favorite) => {
+                self.stickers.set_favorite(&id, favorite);
+            }
+            StickerAction::Create | StickerAction::Import => {
+                screenflow_room::log::info("Criar ou importar figurinhas ainda não foi passado para esta versão.");
+            }
+        }
+    }
+
     fn handle(&mut self, ctx: &egui::Context) {
         for action in std::mem::take(&mut self.shell.actions) {
             match action {
@@ -124,6 +152,11 @@ impl Desktop {
                     self.shell.set_theme(ctx, Theme::new(mode, Some(color)));
                 }
                 Action::OpenDirect => self.model.showing_direct = true,
+                Action::HomeSection(crate::model::HomeSection::Stickers) => {
+                    if let Some(item) = self.shell.sticker_item {
+                        self.model.stickers.open_at(ctx, item.right_top() + egui::vec2(8.0 + 14.0, -40.0 + 14.0));
+                    }
+                }
                 Action::HomeSection(section) => {
                     let model = &mut self.model;
                     for row in &mut model.direct {
@@ -216,12 +249,27 @@ impl eframe::App for Desktop {
                 let me = model.me.clone();
                 let chat = if model.showing_direct { &mut model.direct_chat } else { &mut model.chat };
                 for action in crate::pages::chat::show(ui, theme, gradients, chat) {
-                    if let ChatAction::Send(text) = action {
-                        push_local(chat, &me, text);
+                    match action {
+                        ChatAction::Send(text) => push_local(chat, &me, text),
+                        // Em cima da caixa de escrever, com a borda direita junto da dela.
+                        ChatAction::Stickers => {
+                            if let Some(row) = chat.composer_row {
+                                let at = egui::pos2(row.max.x - stickers::WIDTH, row.min.y - 8.0 - stickers::HEIGHT);
+                                model.stickers.open_at(ui.ctx(), at);
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
         });
+        if self.model.stickers.open {
+            let (panel, library, art) = (&mut self.model.stickers, &self.stickers, &mut self.art);
+            let actions = self.shell.overlay(ui, |ui, theme, gradients| stickers::show(ui, theme, gradients, panel, library, art));
+            for action in actions {
+                self.sticker_action(action);
+            }
+        }
         if self.model.settings.open {
             let view = &mut self.model.settings;
             let images = &mut self.images;

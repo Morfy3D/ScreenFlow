@@ -130,6 +130,8 @@ pub struct Model {
     pub chat: ChatView,
     /// A mensagem direta aberta (no lugar do Início, quando há uma pessoa escolhida na coluna).
     pub direct_chat: ChatView,
+    /// O painel das figurinhas (fechado até o botão da caixa de escrever ou "Pacotes de figurinhas").
+    pub stickers: crate::pages::stickers::StickerPanel,
     /// A janela de Configurações (fechada até o botão da engrenagem).
     pub settings: crate::pages::settings::SettingsView,
 }
@@ -149,6 +151,8 @@ pub struct ChatView {
     pub groups: Vec<MemberGroup>,
     /// A conversa é uma mensagem direta: o topo mostra a pessoa e a coluna da direita vira o cartão dela.
     pub direct: Option<DirectPerson>,
+    /// Onde ficou a caixa de escrever no último quadro (o painel das figurinhas abre em cima dela).
+    pub composer_row: Option<egui::Rect>,
 }
 
 /// A pessoa de uma mensagem direta (o topo e o `DirectProfileCard`).
