@@ -15,6 +15,30 @@ use screenflow_protocol::control::{framing, ControlMessage, FramingError, Receiv
 const QUEUE: usize = 1024;
 /// Uma escrita parada por mais que isso derruba a conexão.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Quanto o fechamento espera a outra ponta fechar também, escoando o que ela ainda mandou.
+const LINGER: Duration = Duration::from_secs(1);
+
+/// Fecha com calma: manda o fim (FIN) depois da última mensagem e escoa o que a outra ponta ainda mandou. Fechar com dados
+/// sem ler (o Hello de quem foi recusado logo de cara) faz o Windows mandar RST, e o RST apaga a recusa antes de a outra
+/// ponta ler.
+fn linger(stream: &mut TcpStream) {
+    if stream.shutdown(Shutdown::Write).is_err() {
+        return;
+    }
+    let until = Instant::now() + LINGER;
+    let mut sink = [0u8; 4096];
+    while let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
+        if stream.set_read_timeout(Some(left.min(Duration::from_millis(100)))).is_err() {
+            return;
+        }
+        match stream.read(&mut sink) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+            Err(_) => return,
+        }
+    }
+}
 
 enum Outgoing {
     Frame(Vec<u8>),
@@ -44,7 +68,10 @@ impl Conn {
                             break;
                         }
                     }
-                    Outgoing::Close => break,
+                    Outgoing::Close => {
+                        linger(&mut writer);
+                        break;
+                    }
                 }
             }
             let _ = writer.shutdown(Shutdown::Both);

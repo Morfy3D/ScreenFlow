@@ -184,7 +184,14 @@ fn media2_matches_csharp() {
                 if cfg!(not(windows)) {
                     assert_eq!(fnv(&bands), p[3], "{at}");
                 }
-                assert_eq!(fh(m.level()), p[4], "{at}");
+                // O nível passa pela raiz/log em f32 da libm: no Windows pode sair 1 ULP diferente do Linux.
+                if cfg!(windows) {
+                    let expected = u32::from_str_radix(p[4], 16).unwrap();
+                    let ulps = (m.level().to_bits() as i64 - expected as i64).abs();
+                    assert!(ulps <= 4, "{at}: nível {} longe de {} ({ulps} ULP)", fh(m.level()), p[4]);
+                } else {
+                    assert_eq!(fh(m.level()), p[4], "{at}");
+                }
                 assert_eq!(fh(m.peak()), p[5], "{at}");
                 assert_eq!(m.updates(), n::<i64>(p[6]), "{at}");
             }

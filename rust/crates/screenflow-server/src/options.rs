@@ -340,7 +340,14 @@ pub fn full_path(path: &str) -> Option<PathBuf> {
 
 /// O `Path.GetFullPath` do .NET no Linux, a partir de `cwd` (o `RemoveRelativeSegments`).
 pub fn full_path_from(path: &str, cwd: &str) -> String {
-    let path = if path.starts_with('/') { path.to_string() } else { combine(cwd, path) };
+    // Sempre com "/": é a regra do Linux, também quando os testes rodam no Windows.
+    let path = if path.starts_with('/') || cwd.is_empty() {
+        path.to_string()
+    } else if cwd.ends_with('/') {
+        format!("{cwd}{path}")
+    } else {
+        format!("{cwd}/{path}")
+    };
     let p: Vec<char> = path.chars().collect();
     let mut out: Vec<char> = Vec::with_capacity(p.len());
     let sep = |c: char| c == '/';
