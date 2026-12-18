@@ -210,7 +210,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, _remote: SocketAddr, shared: Arc<Shared>) -> io::Result<()> {
+fn handle_connection(mut stream: TcpStream, remote: SocketAddr, shared: Arc<Shared>) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(TCP_READ_TIMEOUT))?;
     stream.set_write_timeout(Some(TCP_WRITE_TIMEOUT))?;
@@ -361,15 +361,17 @@ fn remove_peer(shared: &Arc<Shared>, peer_id: Uuid) {
     let removed = {
         let mut state = lock(&shared.state);
         let Some(peer) = state.peers.remove(&peer_id) else { return };
+        let room_id = peer.room_id;
         let mut remove_room = false;
-        if let Some(room) = state.rooms.get_mut(&peer.room_id) {
+        if let Some(room) = state.rooms.get_mut(&room_id) {
             room.remove(&peer_id);
             remove_room = room.is_empty();
         }
         if remove_room {
-            state.rooms.remove(&peer.room_id);
+            state.rooms.remove(&room_id);
         }
-        (peer, state.rooms.get(&peer.room_id).map(|r| r.values().cloned().collect::<Vec<_>>()).unwrap_or_default())
+        let others = state.rooms.get(&room_id).map(|r| r.values().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        (peer, others)
     };
     let (peer, others) = removed;
     for other in others {
