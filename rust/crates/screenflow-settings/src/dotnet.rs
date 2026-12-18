@@ -68,8 +68,21 @@ pub fn is_path_fully_qualified_windows(path: &str) -> bool {
 }
 
 /// `Path.IsPathFullyQualified` do sistema em que o app roda (no Linux, só os que começam com `/`).
+static UNIX_PATHS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Só para os testes: os casos conferidos com a 1.8.5 foram gerados pelo .NET no Linux, que só aceita caminhos com "/".
+/// No Windows os testes ligam isto para comparar com as mesmas regras; a regra do Windows tem testes próprios.
+#[doc(hidden)]
+pub fn use_unix_paths_for_tests(on: bool) {
+    UNIX_PATHS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn is_path_fully_qualified(path: &str) -> bool {
-    if cfg!(windows) { is_path_fully_qualified_windows(path) } else { path.starts_with('/') }
+    if cfg!(windows) && !UNIX_PATHS.load(std::sync::atomic::Ordering::Relaxed) {
+        is_path_fully_qualified_windows(path)
+    } else {
+        path.starts_with('/')
+    }
 }
 
 /// `Convert.FromBase64String`: espaços, tabs e quebras de linha no meio são ignorados; o `=` do fim tem de estar certo.

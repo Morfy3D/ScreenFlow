@@ -267,12 +267,20 @@ fn relay() -> StreamRelay {
     relay
 }
 
+/// Conecta quem transmite e espera o servidor pôr a transmissão no ar: ele faz isso depois de ler o Welcome, que quem
+/// transmite acabou de mandar quando `connect` volta.
+fn publish(relay: &StreamRelay, port: i32, stream_id: Uuid) -> FakePublisher {
+    let publisher = FakePublisher::connect(port, stream_id, "segredo");
+    wait_until("a transmissão entrar no ar", || relay.streams().iter().any(|s| s.id == stream_id && s.online));
+    publisher
+}
+
 #[test]
 fn screen_goes_through_the_server_to_every_viewer() {
     let relay = relay();
     let port = relay.control_port();
     let stream_id = Uuid::new_v4();
-    let mut publisher = FakePublisher::connect(port, stream_id, "segredo");
+    let mut publisher = publish(&relay, port, stream_id);
     assert_eq!(publisher.server_hello.udp_port, relay.media_port());
     assert!(publisher.server_hello.supports(modes::FEATURE_SPREAD_FEC));
     assert!(relay.announcements().iter().any(|a| a.stream.as_deref() == Some(stream_id.simple().to_string().as_str())));
@@ -367,7 +375,7 @@ fn viewers_wait_when_the_publisher_drops_and_come_back_with_it() {
     let relay = relay();
     let port = relay.control_port();
     let stream_id = Uuid::new_v4();
-    let publisher = FakePublisher::connect(port, stream_id, "segredo");
+    let publisher = publish(&relay, port, stream_id);
     let viewer = FakeViewer::connect(port, stream_id, "segredo", "Ana").unwrap();
     // A conexão de quem transmite cai (sem despedida): quem assiste é desconectado para reconectar.
     publisher.drop_connection();
@@ -391,7 +399,7 @@ fn viewers_follow_the_publisher_when_it_switches_modes() {
     let relay = relay();
     let port = relay.control_port();
     let stream_id = Uuid::new_v4();
-    let mut publisher = FakePublisher::connect(port, stream_id, "segredo");
+    let mut publisher = publish(&relay, port, stream_id);
     let viewer = FakeViewer::connect(port, stream_id, "segredo", "Ana").unwrap();
     publisher.send(&ControlMessage::Bye(Bye {
         reason: "Trocando de modo.".into(),

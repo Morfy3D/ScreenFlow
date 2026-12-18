@@ -40,6 +40,8 @@ fn acha_a_mesma_pasta_que_o_csharp() {
         };
         let found = cloud_folders::find_google_drive(&drives, profile.as_deref());
         let rel = found.map_or("-".to_owned(), |p| p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned());
+        // No Windows o caminho junta os pedaços com "\\" (como o .NET de lá); os casos foram gerados no Linux.
+        let rel = if cfg!(windows) { rel.replace('\\', "/") } else { rel };
         assert_eq!(rel, v[4], "cenário {}", v[0]);
     }
     std::fs::remove_dir_all(&base).ok();

@@ -54,6 +54,8 @@ fn unix(text: &str) -> String {
 
 #[test]
 fn settings_match_csharp() {
+    // Os casos vêm do .NET no Linux, onde "C:\\pasta" não é um caminho completo.
+    screenflow_settings::dotnet::use_unix_paths_for_tests(true);
     let data = include_str!("data/csharp-settings-1.8.5.txt");
     let mut machine = String::new();
     let (mut full, mut hashed, mut invalid) = (0, 0, 0);

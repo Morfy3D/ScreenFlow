@@ -178,7 +178,12 @@ fn media2_matches_csharp() {
                 let m = meter.as_ref().unwrap();
                 let mut bands = vec![0f32; n(p[2])];
                 m.copy_bands(&mut bands);
-                assert_eq!(fnv(&bands), p[3], "{at}");
+                // As bandas passam por senos e cossenos em f32 (a FFT), que vêm da libm do sistema: o .NET no Windows usa a
+                // do Windows, e os casos foram gerados no Linux. Lá o hash das bandas não tem como bater; o nível, o pico e
+                // as contagens, sim.
+                if cfg!(not(windows)) {
+                    assert_eq!(fnv(&bands), p[3], "{at}");
+                }
                 assert_eq!(fh(m.level()), p[4], "{at}");
                 assert_eq!(fh(m.peak()), p[5], "{at}");
                 assert_eq!(m.updates(), n::<i64>(p[6]), "{at}");

@@ -13,6 +13,24 @@ fn first(tag: &str) -> String {
     text_of(lines(VECTORS, tag)[0][0]).unwrap()
 }
 
+fn unix_separators(path: &str) -> String {
+    if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() }
+}
+
+/// No Linux o .NET grava o JSON com "\n"; no Windows, com "\r\n" (os dois lados usam a quebra do sistema).
+fn unix_newlines(bytes: Vec<u8>) -> Vec<u8> {
+    if !cfg!(windows) {
+        return bytes;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    for (i, b) in bytes.iter().enumerate() {
+        if !(*b == b'\r' && bytes.get(i + 1) == Some(&b'\n')) {
+            out.push(*b);
+        }
+    }
+    out
+}
+
 fn opts(x: &ServerOptions) -> String {
     [
         s(Some(&x.name)),
@@ -24,7 +42,8 @@ fn opts(x: &ServerOptions) -> String {
         x.max_streams.to_string(),
         x.max_viewers_per_stream.to_string(),
         x.max_members.to_string(),
-        s(x.data_directory.as_ref().map(|d| d.to_string_lossy().into_owned()).as_deref()),
+        // Os casos vêm do .NET no Linux: no Windows o caminho completo sai com "\\" (como o .NET de lá faz).
+        s(x.data_directory.as_ref().map(|d| unix_separators(&d.to_string_lossy())).as_deref()),
     ]
     .join("\t")
 }
@@ -65,6 +84,14 @@ fn command_line_matches_csharp() {
 #[test]
 fn defaults_and_help_match_csharp() {
     let home = first("home");
+    if cfg!(windows) {
+        // No Windows o .NET usa a pasta de dados do app (LOCALAPPDATA), sem XDG nem HOME: os casos do Linux não valem.
+        let root = std::env::temp_dir().join("screenflow-defdir").display().to_string();
+        let local = |k: &str| (k == "LOCALAPPDATA").then(|| root.clone());
+        assert_eq!(options::default_data_directory(local), format!("{root}\\ScreenFlow\\servidor"));
+        assert_eq!(options::help_text(), first("help"));
+        return;
+    }
     for f in lines(VECTORS, "defdir") {
         let env = env_of(f[0]);
         if env.is_empty() && std::env::var("HOME").ok().as_deref() != Some(home.as_str()) {
@@ -150,7 +177,7 @@ fn channel_store_matches_csharp() {
                 assert_eq!(s(store.current_text_name(Some(name)).as_deref()), probes[i], "{o:?} {name}");
             }
         }
-        let read = |p: &std::path::Path| std::fs::read(p).map(|b| hex(&b)).unwrap_or_else(|_| "-".into());
+        let read = |p: &std::path::Path| std::fs::read(p).map(|b| hex(&unix_newlines(b))).unwrap_or_else(|_| "-".into());
         assert_eq!(read(&file), f[1], "canais.json {sc}");
         assert_eq!(read(&dir.join("canais-renomeados.json")), f[2], "renomeados {sc}");
         let again = ChannelStore::new(Some(file));

@@ -135,7 +135,13 @@ fn checks_the_latest_release() {
 #[test]
 fn downloads_and_checks_the_installer() {
     let server = Server::start();
-    let installer: Vec<u8> = (0..400_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    // No Windows a assinatura Authenticode é conferida de verdade: o "instalador" é um executável sem assinatura (o
+    // próprio teste), que passa só pelo SHA-256, como os instaladores de hoje. Fora do Windows, bytes quaisquer.
+    let installer: Vec<u8> = if cfg!(windows) {
+        std::fs::read(std::env::current_exe().unwrap()).unwrap()
+    } else {
+        (0..400_000u32).map(|i| (i * 7 % 251) as u8).collect()
+    };
     server.route("/x-Setup-win-x64.exe.sha256", 200, &[], format!("\u{FEFF}{}  ScreenFlow-Setup.exe\n", sha_hex(&installer).to_uppercase()));
     server.route("/x-Setup-win-x64.exe", 302, &[("Location", "/files/installer")], "");
     server.route("/files/installer", 200, &[], installer.clone());
