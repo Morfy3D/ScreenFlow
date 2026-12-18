@@ -38,6 +38,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Validate Linux installer shell syntax
+        run: bash -n deploy/linux/install-server.sh
+
       - name: Test core and server code
         run: dotnet test tests/ScreenFlow.Tests/ScreenFlow.Tests.csproj --configuration Release --nologo
 
