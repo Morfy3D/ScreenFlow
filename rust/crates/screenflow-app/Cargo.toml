@@ -1,0 +1,18 @@
+[package]
+name = "screenflow-app"
+description = "O aplicativo ScreenFlow em Rust (interface egui com o visual da 1.8.5)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ScreenFlow"
+path = "src/main.rs"
+
+[dependencies]
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+screenflow-room = { path = "../screenflow-room" }
+screenflow-settings = { path = "../screenflow-settings" }
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
