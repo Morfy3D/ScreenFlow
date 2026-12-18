@@ -478,6 +478,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wildcard_udp_bind_requires_an_advertised_public_ip() {
+        let token = "coordinator-test-token-with-more-than-20-bytes";
+        let options = CoordinatorOptions::new("[::]:0".parse().unwrap(), "[::]:0".parse().unwrap(), token);
+        assert!(CoordinatorServer::bind(options).is_err());
+
+        let mut options = CoordinatorOptions::new("[::]:0".parse().unwrap(), "[::]:0".parse().unwrap(), token);
+        options.udp_advertise_ip = Some("203.0.113.10".parse().unwrap());
+        let server = CoordinatorServer::bind(options).unwrap();
+        assert_eq!(server.udp_addr().ip(), "203.0.113.10".parse::<IpAddr>().unwrap());
+        assert_ne!(server.udp_addr().port(), 0);
+    }
+
+    #[test]
     fn cleans_candidates_and_names() {
         let candidates = clean_candidates(vec![
             "192.168.1.5:47800".into(),
