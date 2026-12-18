@@ -13,13 +13,29 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 
 fn gpu(video: bool) -> Arc<GpuDevice> {
+    video_gpu(video).expect("Direct3D 11 (placa ou WARP)")
+}
+
+/// A placa de vídeo, ou o WARP. Com `video`, o WARP precisa do suporte a vídeo, que o do CI não tem (887A0004,
+/// DXGI_ERROR_UNSUPPORTED): aí não há onde rodar o Video Processor e o teste avisa e passa.
+fn video_gpu(video: bool) -> Result<Arc<GpuDevice>, String> {
     let gpu = GpuDevice::create(None).or_else(|hardware| {
         eprintln!("sem placa de vídeo ({hardware}): WARP");
         if video { GpuDevice::create_software_with_video() } else { GpuDevice::create_software() }
-    });
-    let gpu = gpu.expect("Direct3D 11 (placa ou WARP)");
+    })?;
     eprintln!("GPU: {}", gpu.adapter_name);
-    Arc::new(gpu)
+    Ok(Arc::new(gpu))
+}
+
+fn gpu_with_video_processor() -> Option<Arc<GpuDevice>> {
+    match video_gpu(true) {
+        Ok(gpu) => Some(gpu),
+        Err(error) if error.contains("887A0004") => {
+            eprintln!("PULADO: nem placa de vídeo nem WARP com suporte a vídeo ({error}).");
+            None
+        }
+        Err(error) => panic!("Direct3D 11: {error}"),
+    }
 }
 
 const BIND: D3D11_BIND_FLAG = D3D11_BIND_FLAG(D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0);
@@ -98,7 +114,7 @@ fn close(got: u8, want: u8, what: &str) {
 
 #[test]
 fn converts_bgra_to_bt709_limited_nv12_with_scaling() {
-    let gpu = gpu(true);
+    let Some(gpu) = gpu_with_video_processor() else { return };
     let (w, h) = (256, 128);
     let source = texture(&gpu, w, h, &red_white_black(w, h));
     let converter = match GpuColorConverter::new(gpu.clone(), &source, w, h, w / 2, h / 2, 30) {
@@ -133,7 +149,7 @@ fn a_converted_frame_reaches_a_cpu_encoder_and_decodes_in_the_right_colors() {
         return;
     }
     screenflow_ffmpeg::ensure_loaded().expect("FFmpeg carregado");
-    let gpu = gpu(true);
+    let Some(gpu) = gpu_with_video_processor() else { return };
     let (w, h) = (640, 360);
     let source = texture(&gpu, w, h, &red_white_black(w, h));
     let (ow, oh) = (320, 192);
