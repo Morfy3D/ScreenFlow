@@ -21,6 +21,7 @@ impl Room {
     fn open(name: &str, configure: impl FnOnce(&mut RoomOptions)) -> Room {
         let events = Arc::new(Mutex::new(Vec::new()));
         let mut options = RoomOptions::new(Uuid::new_v4(), 0);
+        options.broadcast_targets = Arc::new(Vec::new);
         {
             let events = events.clone();
             options.events = Some(Arc::new(move |event| events.lock().unwrap().push(event)));

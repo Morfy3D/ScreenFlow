@@ -130,7 +130,7 @@ pub struct RoomOptions {
     pub port: u16,
     /// A versão anunciada na presença.
     pub version: String,
-    /// Endereços de broadcast para a presença (no app: os adaptadores do Radmin, e a rede local se pedido).
+    /// Endereços de broadcast para a presença. Padrão: os adaptadores do Radmin (como na 1.8.5).
     pub broadcast_targets: Arc<dyn Fn() -> Vec<IpAddr> + Send + Sync>,
     /// Arquivos que este PC tem para mandar (a própria foto e as imagens do chat). Nada: não tem o arquivo.
     pub blob_source: Option<BlobSource>,
@@ -148,7 +148,7 @@ impl RoomOptions {
             self_id,
             port,
             version: screenflow_session::DISPLAY_VERSION.to_string(),
-            broadcast_targets: Arc::new(Vec::new),
+            broadcast_targets: Arc::new(|| screenflow_net::local_networks::radmin_broadcasts(false)),
             blob_source: None,
             has_blob: None,
             events: None,

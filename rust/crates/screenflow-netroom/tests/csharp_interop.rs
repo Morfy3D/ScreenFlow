@@ -34,6 +34,7 @@ fn talk_with_csharp(private: bool) {
     let Some(exe) = interop_exe() else { return };
     let events = Arc::new(Mutex::new(Vec::<RoomEvent>::new()));
     let mut options = RoomOptions::new(Uuid::new_v4(), 0);
+    options.broadcast_targets = Arc::new(Vec::new);
     {
         let events = events.clone();
         options.events = Some(Arc::new(move |event| events.lock().unwrap().push(event)));

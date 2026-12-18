@@ -89,6 +89,47 @@ pub fn list() -> Vec<LocalNetworkAddress> {
     result
 }
 
+/// Um IPv4 de uma placa, com a máscara, para calcular o broadcast (porta de `RadminNetwork.GetIPv4Adapters`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdapterAddress {
+    pub adapter: String,
+    pub address: Ipv4Addr,
+    pub mask: Option<Ipv4Addr>,
+    pub is_up: bool,
+}
+
+/// Os broadcasts para a presença da sala (porta de `NetworkRoom.RadminBroadcasts`): placas ligadas, só as do
+/// Radmin (pelo nome ou pelo IP 26.x) ou também a rede local se `include_lan`; sem loopback nem 169.254.x; sem
+/// repetidos, na ordem das placas.
+pub fn radmin_broadcasts_from(adapters: &[AdapterAddress], include_lan: bool) -> Vec<IpAddr> {
+    let mut result: Vec<IpAddr> = Vec::new();
+    for a in adapters {
+        let radmin = is_radmin_adapter_name(Some(&a.adapter)) || is_radmin(IpAddr::V4(a.address));
+        if !a.is_up || !(radmin || include_lan) || a.address.is_loopback() || a.address.octets()[..2] == [169, 254] {
+            continue;
+        }
+        let broadcast = IpAddr::V4(crate::radmin::broadcast_for(a.address, a.mask));
+        if !result.contains(&broadcast) {
+            result.push(broadcast);
+        }
+    }
+    result
+}
+
+/// [`radmin_broadcasts_from`] com as placas deste PC.
+pub fn radmin_broadcasts(include_lan: bool) -> Vec<IpAddr> {
+    let Ok(interfaces) = if_addrs::get_if_addrs() else { return Vec::new() };
+    let adapters: Vec<AdapterAddress> = interfaces
+        .into_iter()
+        .filter(|nic| !nic.is_loopback())
+        .filter_map(|nic| match nic.addr {
+            if_addrs::IfAddr::V4(v4) => Some(AdapterAddress { mask: Some(v4.netmask), address: v4.ip, adapter: nic.name, is_up: true }),
+            _ => None,
+        })
+        .collect();
+    radmin_broadcasts_from(&adapters, include_lan)
+}
+
 /// O endereço deste PC que o sistema usa para chegar em `remote` (`None` se não tem rota).
 pub fn route_to(remote: IpAddr) -> Option<IpAddr> {
     let bind: SocketAddr = if remote.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
@@ -147,5 +188,27 @@ mod tests {
         assert_eq!(try_split_host_port(Some("::1"), 1), None);
         assert_eq!(try_split_host_port(Some("a b"), 1), None);
         assert_eq!(try_split_host_port(None, 1), None);
+    }
+
+    #[test]
+    fn room_broadcasts_take_radmin_and_optionally_the_lan() {
+        let nic = |name: &str, address: &str, mask: Option<&str>, is_up: bool| AdapterAddress {
+            adapter: name.into(),
+            address: address.parse().unwrap(),
+            mask: mask.map(|m| m.parse().unwrap()),
+            is_up,
+        };
+        let adapters = [
+            nic("Radmin VPN", "26.10.20.30", None, true),
+            nic("Ethernet", "192.168.0.10", Some("255.255.255.0"), true),
+            nic("Wi-Fi", "192.168.0.11", Some("255.255.255.0"), true),
+            nic("Outra", "26.1.1.1", Some("255.0.0.0"), true),
+            nic("Desligada", "10.0.0.5", Some("255.0.0.0"), false),
+            nic("APIPA", "169.254.3.4", Some("255.255.0.0"), true),
+            nic("Loop", "127.0.0.1", Some("255.0.0.0"), true),
+        ];
+        assert_eq!(radmin_broadcasts_from(&adapters, false), vec![ip("26.255.255.255")]);
+        assert_eq!(radmin_broadcasts_from(&adapters, true), vec![ip("26.255.255.255"), ip("192.168.0.255")]);
+        assert_eq!(radmin_broadcasts_from(&[nic("Radmin VPN", "10.1.2.3", Some("255.255.0.0"), true)], false), vec![ip("10.1.255.255")]);
     }
 }
