@@ -61,3 +61,27 @@ fn smoke_test_of_the_captures() {
     smoke("tudo menos este processo", || WasapiCapture::excluding_process(std::process::id()));
     smoke("só este processo", || WasapiCapture::only_process(std::process::id()));
 }
+
+#[test]
+fn device_lists_and_a_smoke_test_of_the_output() {
+    use screenflow_session::speaker_output::OutputRole;
+    use screenflow_session::stream_audio::PlaybackSource;
+    use screenflow_winaudio::{devices, render};
+    // Sem placa de som as listas podem vir vazias; o que importa é não falhar nem travar.
+    eprintln!("saídas: {:?}", devices::speakers());
+    eprintln!("microfones: {:?}", devices::microphones());
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let source = PlaybackSource::new(std::sync::Arc::new(|out: &mut [f32]| {
+            out.fill(0.0);
+            out.len()
+        }));
+        let outcome = render::start(source, Some("saída que não existe"), &OutputRole::STREAMS).map(|stream| {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(stream);
+        });
+        let _ = sender.send(outcome);
+    });
+    let outcome = receiver.recv_timeout(Duration::from_secs(10)).expect("a saída de som travou");
+    eprintln!("saída de som: {outcome:?}");
+}

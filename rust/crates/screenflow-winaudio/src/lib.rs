@@ -17,7 +17,11 @@ pub mod com;
 #[cfg(windows)]
 pub mod platform;
 #[cfg(windows)]
+pub mod devices;
+#[cfg(windows)]
 pub mod processes;
+#[cfg(windows)]
+pub mod render;
 #[cfg(windows)]
 pub mod sessions;
 #[cfg(windows)]
@@ -25,3 +29,5 @@ pub mod watch;
 
 #[cfg(windows)]
 pub use platform::{WindowsAudio, WindowsProcesses};
+#[cfg(windows)]
+pub use render::WindowsSpeakers;
