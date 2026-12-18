@@ -108,7 +108,9 @@ impl FakeRoomClient {
 
     /// Uma sondagem; `None` se o servidor não responder dentro do prazo.
     fn probe_once(&mut self, proof: Option<Vec<u8>>, timeout: Duration) -> Option<RoomServerInfo> {
-        // O servidor responde no máximo uma sondagem a cada 150 ms por PC (menos para quem acabou de entrar).
+        // O servidor responde no máximo uma sondagem a cada 150 ms por PC (menos para quem acabou de entrar), contados de
+        // quando ele respondeu a anterior: a espera conta da chegada da resposta, não do envio (com o servidor atrasado
+        // no CI, contar do envio fazia a sondagem seguinte cair dentro dos 150 ms e ficar sem resposta).
         let wait = (self.last_probe + Duration::from_millis(250)).saturating_duration_since(Instant::now());
         std::thread::sleep(wait);
         let before = self.count(RoomPacketType::ServerInfo);
@@ -121,6 +123,7 @@ impl FakeRoomClient {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        self.last_probe = Instant::now();
         self.last_info()
     }
 
