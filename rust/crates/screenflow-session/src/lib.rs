@@ -9,6 +9,7 @@
 pub mod discovery;
 pub mod host;
 pub mod media;
+pub mod stream_audio;
 pub mod viewer;
 mod signal;
 

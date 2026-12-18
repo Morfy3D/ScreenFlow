@@ -108,10 +108,64 @@ impl CaptureSource for FakeCapture {
     }
 }
 
-/// O sistema de mentira: a tela sintética, sem câmera e sem som.
+/// O sistema de mentira: a tela sintética, sem câmera e, com `audio`, um tom em Opus.
 #[derive(Default)]
 pub struct FakeBackend {
     pub captures: AtomicUsize,
+    pub audio: bool,
+}
+
+/// O som de mentira: um tom de 440 Hz em Opus, no ritmo de verdade (um quadro a cada `frame_ms`), só sem pausa.
+pub struct FakeAudio {
+    profile: AudioProfile,
+    paused: Arc<std::sync::atomic::AtomicBool>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl AudioSource for FakeAudio {
+    fn description(&self) -> String {
+        "Tom de teste".into()
+    }
+    fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
+    }
+    fn start(&mut self, sink: screenflow_session::media::AudioSink) -> Result<(), String> {
+        let mut encoder = screenflow_ffmpeg::audio::OpusEncoder::for_stream(&self.profile)?;
+        let (paused, stop) = (self.paused.clone(), self.stop.clone());
+        let frame = encoder.frame_samples() as usize;
+        let period = Duration::from_micros((frame as u64) * 1_000_000 / 48_000);
+        std::thread::spawn(move || {
+            let mut phase = 0f32;
+            let mut next = Instant::now();
+            while !stop.load(Ordering::SeqCst) {
+                next += period;
+                if let Some(wait) = next.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                if paused.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let samples: Vec<f32> = (0..frame * 2)
+                    .map(|i| {
+                        if i % 2 == 0 {
+                            phase += 2.0 * std::f32::consts::PI * 440.0 / 48_000.0;
+                        }
+                        0.5 * phase.sin()
+                    })
+                    .collect();
+                if let Some(data) = encoder.encode(&samples) {
+                    sink(screenflow_session::media::AudioPacket { data, timestamp_us: now_us() });
+                }
+            }
+        });
+        Ok(())
+    }
+}
+
+impl Drop for FakeAudio {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
 }
 
 impl MediaBackend for FakeBackend {
@@ -122,8 +176,11 @@ impl MediaBackend for FakeBackend {
     fn open_camera(&self, _: &CameraOverlay, _: i32) -> Result<Box<dyn CaptureSource>, String> {
         Err("sem câmera no teste".into())
     }
-    fn open_audio(&self, _: &AudioProfile) -> Result<Box<dyn AudioSource>, String> {
-        Err("sem som no teste".into())
+    fn open_audio(&self, profile: &AudioProfile) -> Result<Box<dyn AudioSource>, String> {
+        if !self.audio {
+            return Err("sem som no teste".into());
+        }
+        Ok(Box::new(FakeAudio { profile: *profile, paused: Default::default(), stop: Default::default() }))
     }
     fn input_area(&self, _: &CaptureTarget, _: Option<&DisplayMonitor>, _: &CaptureArea) -> Option<RemoteInputArea> {
         None

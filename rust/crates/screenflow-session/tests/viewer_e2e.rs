@@ -8,11 +8,14 @@ mod support;
 use screenflow_media::quality::VideoCodec;
 use screenflow_security::host_auth::{HostIdentityCheck, HostKeyStore, HostTrustDecision};
 use screenflow_security::signer::SpaceSigner;
+use screenflow_media::audio::AudioProfile;
 use screenflow_session::host::{HostOptions, HostSession};
+use screenflow_session::media::{AudioPlayer, NoticeSink, PlaybackBackend};
+use screenflow_session::stream_audio::{DecodingPlayback, PlaybackSource, SpeakerOutput};
 use screenflow_session::viewer::{ConnectionState, ViewerEvent, ViewerHooks, ViewerOptions, ViewerSession, ViewerStatistics};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::{event_log, screen_target, software_h264, FakeBackend};
@@ -27,6 +30,10 @@ fn host(pin: Option<&str>, approve: bool, signer: Option<Arc<SpaceSigner>>) -> H
 
 /// Um host na porta de controle dada (0: a que o sistema escolher).
 fn host_on(control_port: u16, pin: Option<&str>, approve: bool, signer: Option<Arc<SpaceSigner>>) -> HostSession {
+    host_with(control_port, pin, approve, signer, false)
+}
+
+fn host_with(control_port: u16, pin: Option<&str>, approve: bool, signer: Option<Arc<SpaceSigner>>, audio: bool) -> HostSession {
     let mut options = HostOptions::new("PC de teste", LOCALHOST, screen_target(WIDTH, HEIGHT), vec![software_h264()]);
     options.broadcast_address = LOCALHOST;
     options.media_port = 0;
@@ -38,7 +45,8 @@ fn host_on(control_port: u16, pin: Option<&str>, approve: bool, signer: Option<A
     options.bitrate_kbps = 2000;
     options.preferred_codec = Some(VideoCodec::H264);
     let (sink, _) = event_log();
-    let host = HostSession::new(options, Arc::new(FakeBackend::default()), sink, signer, None);
+    options.audio_enabled = audio;
+    let host = HostSession::new(options, Arc::new(FakeBackend { audio, ..Default::default() }), sink, signer, None);
     host.start().expect("host iniciado");
     host
 }
@@ -74,6 +82,12 @@ struct Viewer {
 }
 
 fn viewer(address: SocketAddr, name: &str, pins: Pins, pins_answers: Vec<&'static str>, trust: bool) -> Viewer {
+    viewer_with(address, name, pins, pins_answers, trust, None)
+}
+
+fn viewer_with(
+    address: SocketAddr, name: &str, pins: Pins, pins_answers: Vec<&'static str>, trust: bool, playback: Option<Arc<dyn PlaybackBackend>>,
+) -> Viewer {
     let mut options = ViewerOptions::new("127.0.0.1", name);
     options.control_port = i32::from(address.port());
     options.decoders = vec![VideoCodec::H264];
@@ -114,7 +128,7 @@ fn viewer(address: SocketAddr, name: &str, pins: Pins, pins_answers: Vec<&'stati
         }),
         host_keys: Some(Box::new(pins.clone())),
         expected_host_key: None,
-        playback: None,
+        playback,
     };
     let session = ViewerSession::new(options, hooks);
     session.start();
@@ -276,5 +290,102 @@ fn changed_host_key_stops_before_the_pin() {
     // A chave fixada continua a antiga.
     assert_eq!(v.pins.find(&format!("127.0.0.1:{}", address.port())), Some(other.public_key().to_vec()));
     assert!(host.viewers().is_empty());
+    host.stop();
+}
+
+/// A reprodução de verdade (Opus do FFmpeg, buffer de jitter) com uma saída de mentira que guarda a fonte, contando os
+/// pacotes que chegam ao player.
+#[derive(Default)]
+struct CountingPlayback {
+    packets: Arc<AtomicI64>,
+    opened: Arc<AtomicUsize>,
+    source: Arc<Mutex<Option<PlaybackSource>>>,
+}
+
+struct NoSpeaker;
+
+impl SpeakerOutput for NoSpeaker {
+    fn set_speaker(&mut self, _: Option<&str>) {}
+}
+
+struct Counting(Box<dyn AudioPlayer>, Arc<AtomicI64>);
+
+impl AudioPlayer for Counting {
+    fn is_music(&self) -> bool {
+        self.0.is_music()
+    }
+    fn new_stream(&mut self) {
+        self.0.new_stream();
+    }
+    fn play(&mut self, opus: &[u8], lag_ms: f64) {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.play(opus, lag_ms);
+    }
+    fn play_pair(&mut self, sequence: u32, payload: &[u8]) {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.play_pair(sequence, payload);
+    }
+    fn set_volume(&mut self, volume: f32) {
+        self.0.set_volume(volume);
+    }
+    fn set_speaker(&mut self, speaker_id: Option<&str>) {
+        self.0.set_speaker(speaker_id);
+    }
+    fn buffered_ms(&self) -> f64 {
+        self.0.buffered_ms()
+    }
+    fn packets_recovered(&self) -> i64 {
+        self.0.packets_recovered()
+    }
+}
+
+impl PlaybackBackend for CountingPlayback {
+    fn open_player(&self, volume: f32, profile: &AudioProfile, output: bool, speaker_id: Option<&str>, notice: NoticeSink)
+        -> Result<Box<dyn AudioPlayer>, String> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        let slot = self.source.clone();
+        let real = DecodingPlayback::new(Arc::new(move |source, _, _| {
+            *slot.lock().unwrap() = Some(source);
+            Ok(Box::new(NoSpeaker) as Box<dyn SpeakerOutput>)
+        }));
+        let player = real.open_player(volume, profile, output, speaker_id, notice)?;
+        Ok(Box::new(Counting(player, self.packets.clone())))
+    }
+}
+
+#[test]
+fn viewer_plays_the_host_sound_and_can_turn_it_off() {
+    if !support::ffmpeg_ready() {
+        return;
+    }
+    let host = host_with(0, None, false, None, true);
+    let address = host.listening_addresses()[0];
+    let playback = Arc::new(CountingPlayback::default());
+    let v = viewer_with(address, "Carla", Pins::default(), vec![], true, Some(playback.clone()));
+
+    wait_until("vídeo", Duration::from_secs(20), || v.seen.lock().unwrap().frames >= 3);
+    assert_eq!(playback.opened.load(Ordering::SeqCst), 1);
+    // O som chega, decodifica e a placa (de mentira) lê o tom.
+    wait_until("som", Duration::from_secs(10), || playback.packets.load(Ordering::SeqCst) >= 25);
+    let source = playback.source.lock().unwrap().clone().expect("saída aberta");
+    let mut heard = 0f32;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while heard < 0.001 && Instant::now() < deadline {
+        let mut out = vec![0f32; 960];
+        source.read(&mut out);
+        heard = heard.max(out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(heard >= 0.001, "o tom não tocou (energia {heard})");
+
+    // Som desligado por quem assiste: os pacotes param de chegar ao player (o host continua mandando).
+    v.session.set_receive_audio(false);
+    std::thread::sleep(Duration::from_millis(200));
+    let before = playback.packets.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(playback.packets.load(Ordering::SeqCst), before);
+    v.session.set_receive_audio(true);
+    wait_until("som de volta", Duration::from_secs(5), || playback.packets.load(Ordering::SeqCst) >= before + 10);
+    v.session.stop();
     host.stop();
 }
