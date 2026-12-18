@@ -1,0 +1,159 @@
+name: Rust (Windows)
+
+# A parte em Rust da migração (rust/): compila, linka e roda os testes no Windows de verdade. O contêiner onde o código é
+# escrito só confere os tipos para o Windows (clippy); aqui é onde a ligação com o Windows e as DLLs carregadas em tempo de
+# execução são testadas. Não mexe nos workflows da versão em C#.
+
+concurrency:
+  group: rust-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1", "tests/ScreenFlow.Interop/**"]
+  pull_request:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/rust-windows.yml", "scripts/fetch-ffmpeg.ps1", "tests/ScreenFlow.Interop/**"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Download FFmpeg (LGPL, a mesma build da versão em C#)
+        shell: pwsh
+        working-directory: .
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/fetch-ffmpeg.ps1
+      # A versão em C# (1.8.5) do outro lado dos testes de sessão: o ViewerSession de verdade, sem janela, com o FFmpeg
+      # ao lado (onde a 1.8.5 procura).
+      - name: .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build C# interop
+        shell: pwsh
+        working-directory: .
+        run: |
+          dotnet build tests/ScreenFlow.Interop --configuration Release --output interop-bin
+          Copy-Item third_party/ffmpeg/bin -Destination interop-bin/ffmpeg -Recurse
+          # O RNNoise da versão em C# (pacote YellowDogMan.RRNoise.NET), para o teste do cancelamento de ruído.
+          New-Item -ItemType Directory -Force rnnoise | Out-Null
+          $dll = Get-ChildItem interop-bin -Recurse -Filter rnnoise.dll | Where-Object { $_.FullName -notlike '*win-x86*' -and $_.FullName -notlike '*arm*' } | Select-Object -First 1
+          if (-not $dll) { throw "rnnoise.dll não encontrado na build do interop" }
+          Copy-Item $dll.FullName -Destination rnnoise/
+          # O ONNX Runtime da versão em C# (pacote Microsoft.ML.OnnxRuntime 1.29), para o fundo da câmera.
+          New-Item -ItemType Directory -Force onnxruntime | Out-Null
+          $ort = Get-ChildItem interop-bin -Recurse -Filter onnxruntime.dll | Where-Object { $_.FullName -notlike '*win-x86*' -and $_.FullName -notlike '*arm*' } | Select-Object -First 1
+          if (-not $ort) { throw "onnxruntime.dll não encontrado na build do interop" }
+          Copy-Item $ort.FullName -Destination onnxruntime/
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --release -- -D warnings
+      - name: Build
+        run: cargo build --workspace --release --all-targets
+      # Os testes que precisam do FFmpeg o acham por esta variável (no app, a pasta "ffmpeg" ao lado do .exe).
+      - name: Tests
+        timeout-minutes: 30
+        env:
+          SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
+          SCREENFLOW_CSHARP_INTEROP: ${{ github.workspace }}\interop-bin\ScreenFlow.Interop.exe
+          SCREENFLOW_RNNOISE_DIR: ${{ github.workspace }}\rnnoise
+          SCREENFLOW_ONNXRUNTIME_DIR: ${{ github.workspace }}\onnxruntime
+        run: cargo test --workspace --release --no-fail-fast
+      # O que a captura da tela achou no Windows do CI (placa ou WARP, o Video Processor), com a saída dos testes à mostra.
+      - name: Captura da tela (detalhes)
+        timeout-minutes: 5
+        env:
+          SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
+        run: cargo test -p screenflow-wincapture --release --test windows -- --nocapture --test-threads=1
+      # O fundo da câmera com o modelo de verdade no ONNX Runtime da 1.8.5 (os mesmos bytes do C#), com a saída à mostra.
+      - name: Fundo da câmera (detalhes)
+        timeout-minutes: 5
+        env:
+          SCREENFLOW_ONNXRUNTIME_DIR: ${{ github.workspace }}\onnxruntime
+        run: cargo test -p screenflow-segment --release --test csharp_effect the_real_model -- --nocapture
+      # Fase 6: o protótipo da interface (egui com vídeo D3D11, WebView2 e janela por cima), fotografado. É um
+      # experimento para escolher o framework, não um teste: não derruba o CI.
+      - name: Protótipo da interface (foto)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: cargo run -p screenflow-ui-spike --release -- --screenshot "${{ github.workspace }}\ui-spike.png"
+      - name: Guardar a foto do protótipo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-spike
+          path: ui-spike.png
+          if-no-files-found: warn
+      # Fase 6: as telas da versão em Rust (modo --capturas, desenhadas sem placa de vídeo, com a fonte de ícones do
+      # Windows), para comparar com as da 1.8.5. Também vão para o log em JPEG.
+      - name: Fotos da versão em Rust
+        timeout-minutes: 10
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo build -p screenflow-app --release
+          $out = Join-Path "${{ github.workspace }}" "capturas-rust"
+          $p = Start-Process -FilePath target/release/ScreenFlow.exe -ArgumentList @("--capturas", "`"$out`"") -PassThru -Wait -NoNewWindow
+          Write-Output "capturas: código $($p.ExitCode)"
+          Add-Type -AssemblyName System.Drawing
+          $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+          $params = New-Object System.Drawing.Imaging.EncoderParameters 1
+          $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 80L
+          foreach ($f in Get-ChildItem $out -Filter *.png | Sort-Object Name) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $small = New-Object System.Drawing.Bitmap $img, ([int]($img.Width / 2)), ([int]($img.Height / 2))
+            $ms = New-Object System.IO.MemoryStream
+            $small.Save($ms, $codec, $params)
+            Write-Output "FOTO-INICIO rust-$($f.BaseName)"
+            Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+            Write-Output "FOTO-FIM"
+            $small.Dispose(); $img.Dispose()
+          }
+      # A referência do visual: as 55 telas da 1.8.5 (WPF) com dados de exemplo (o modo --capturas do app). O artefato
+      # fica num servidor que o ambiente de desenvolvimento não alcança: cada foto também vai para o log, em JPEG.
+      - name: Fotos da 1.8.5 (referência do visual)
+        timeout-minutes: 15
+        continue-on-error: true
+        shell: pwsh
+        working-directory: .
+        run: |
+          dotnet build src/ScreenFlow.App --configuration Release --output app-bin
+          $out = Join-Path $PWD "capturas-1.8.5"
+          $p = Start-Process -FilePath app-bin/ScreenFlow.exe -ArgumentList @("--capturas", "`"$out`"") -PassThru -Wait -NoNewWindow
+          Write-Output "capturas: código $($p.ExitCode)"
+          Add-Type -AssemblyName System.Drawing
+          $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+          $params = New-Object System.Drawing.Imaging.EncoderParameters 1
+          $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 80L
+          foreach ($f in Get-ChildItem $out -Filter *.png | Sort-Object Name) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $small = New-Object System.Drawing.Bitmap $img, ([int]($img.Width / 2)), ([int]($img.Height / 2))
+            $ms = New-Object System.IO.MemoryStream
+            $small.Save($ms, $codec, $params)
+            Write-Output "FOTO-INICIO $($f.BaseName)"
+            Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+            Write-Output "FOTO-FIM"
+            $small.Dispose(); $img.Dispose()
+          }
+      - name: Guardar as fotos da 1.8.5
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-1.8.5
+          path: capturas-1.8.5/
+          if-no-files-found: warn

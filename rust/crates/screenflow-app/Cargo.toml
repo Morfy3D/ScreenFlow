@@ -1,0 +1,27 @@
+[package]
+name = "screenflow-app"
+description = "O aplicativo ScreenFlow em Rust (interface egui com o visual da 1.8.5)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ScreenFlow"
+path = "src/main.rs"
+
+[dependencies]
+chrono = "0.4.46"
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+screenflow-media = { path = "../screenflow-media" }
+screenflow-room = { path = "../screenflow-room" }
+screenflow-settings = { path = "../screenflow-settings" }
+screenflow-net = { path = "../screenflow-net" }
+uuid = "1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
+screenflow-winaudio = { path = "../screenflow-winaudio" }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry"] }
