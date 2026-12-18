@@ -68,3 +68,9 @@ jobs:
           SCREENFLOW_CSHARP_INTEROP: ${{ github.workspace }}\interop-bin\ScreenFlow.Interop.exe
           SCREENFLOW_RNNOISE_DIR: ${{ github.workspace }}\rnnoise
         run: cargo test --workspace --release --no-fail-fast
+      # O que a captura da tela achou no Windows do CI (placa ou WARP, o Video Processor), com a saída dos testes à mostra.
+      - name: Captura da tela (detalhes)
+        timeout-minutes: 5
+        env:
+          SCREENFLOW_FFMPEG_DIR: ${{ github.workspace }}\third_party\ffmpeg\bin
+        run: cargo test -p screenflow-wincapture --release --test windows -- --nocapture --test-threads=1

@@ -1387,6 +1387,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "screenflow-wincapture"
+version = "0.1.0"
+dependencies = [
+ "screenflow-ffmpeg",
+ "screenflow-media",
+ "screenflow-room",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
