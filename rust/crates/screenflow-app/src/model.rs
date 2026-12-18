@@ -121,4 +121,114 @@ pub struct Model {
     pub home_section: HomeSection,
     pub direct_search: String,
     pub notifications_unread: u32,
+    pub home: Home,
+}
+
+/// O estado de uma amizade (`FriendState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FriendState {
+    #[default]
+    Friend,
+    Incoming,
+    Outgoing,
+    Blocked,
+}
+
+/// Alguém da lista de amigos (`FriendRow`).
+#[derive(Clone, Debug, Default)]
+pub struct FriendRow {
+    pub id: String,
+    pub name: String,
+    pub palette: usize,
+    pub state: FriendState,
+    pub online: bool,
+    /// O que a pessoa está fazendo ("Jogando…", "Online · sala"); vazio: nada.
+    pub activity: String,
+    pub live: bool,
+    /// Transmite só som (festa de música).
+    pub party: bool,
+    pub in_voice: bool,
+    /// "Assistir", "Ouvir"... (`ActionText` da pessoa).
+    pub action_text: String,
+    pub network_label: String,
+    pub name_warning: String,
+    /// Quem está no mesmo canal de voz (nome e cor).
+    pub voice_mates: Vec<(String, usize)>,
+}
+
+impl FriendRow {
+    pub fn is_friend(&self) -> bool {
+        self.state == FriendState::Friend
+    }
+
+    /// O texto embaixo do nome.
+    pub fn status_text(&self) -> String {
+        match self.state {
+            FriendState::Incoming => "Quer ser seu amigo".into(),
+            FriendState::Outgoing => "Pedido enviado".into(),
+            FriendState::Blocked => "Pedidos bloqueados".into(),
+            FriendState::Friend if !self.online => "Offline".into(),
+            FriendState::Friend if !self.activity.is_empty() => self.activity.clone(),
+            FriendState::Friend => "Online".into(),
+        }
+    }
+
+    /// Aparece em "Ativo agora": amigo online transmitindo, na voz ou fazendo algo.
+    pub fn is_active(&self) -> bool {
+        self.is_friend() && self.online && (self.live || self.in_voice || !self.activity.is_empty())
+    }
+
+    pub fn is_screen_live(&self) -> bool {
+        self.live && !self.party
+    }
+
+    pub fn show_voice_mates(&self) -> bool {
+        self.in_voice && !self.live && !self.voice_mates.is_empty()
+    }
+
+    pub fn has_name_warning(&self) -> bool {
+        !self.name_warning.is_empty() && self.state == FriendState::Incoming
+    }
+}
+
+/// As abas do Início (`HomeTab`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum HomeTab {
+    #[default]
+    Available,
+    All,
+    Pending,
+    Streams,
+    Add,
+}
+
+/// Uma transmissão encontrada na rede (`HomeStreamRow`).
+#[derive(Clone, Debug, Default)]
+pub struct StreamRow {
+    pub id: String,
+    pub name: String,
+    pub palette: usize,
+    pub detail: String,
+    pub action_text: String,
+    pub network_label: String,
+    pub is_friend: bool,
+}
+
+/// Alguém das suas salas que dá para pedir amizade.
+#[derive(Clone, Debug, Default)]
+pub struct Suggestion {
+    pub id: String,
+    pub name: String,
+    pub palette: usize,
+    pub status_text: String,
+}
+
+/// O Início (`HomePage`).
+#[derive(Clone, Debug, Default)]
+pub struct Home {
+    pub tab: HomeTab,
+    pub search: String,
+    pub friends: Vec<FriendRow>,
+    pub streams: Vec<StreamRow>,
+    pub suggestions: Vec<Suggestion>,
 }

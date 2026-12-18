@@ -34,7 +34,9 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
         let ctx = egui::Context::default();
         let mut shell = Shell::new(&ctx, Theme::new(scene.mode, scene.color), icons.clone());
         let mut model = demo::model();
-        let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| shell.show(ui, &mut model, |_, _, _| {}));
+        let image = snapshot::capture(&ctx, (1320.0, 860.0), 2.0, 3, |ui| shell.show(ui, &mut model, |ui, theme, gradients, model| {
+            crate::pages::home::show(ui, theme, gradients, &mut model.home);
+        }));
         save_png(&image, &dir.join(format!("{}.png", scene.name)))?;
     }
     Ok(SCENES.len())

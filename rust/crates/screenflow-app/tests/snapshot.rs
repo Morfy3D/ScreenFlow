@@ -13,7 +13,9 @@ fn shot(mode: Mode, color: Option<&str>) -> egui::ColorImage {
     let ctx = egui::Context::default();
     let mut shell = Shell::new(&ctx, Theme::new(mode, color), None);
     let mut model = demo::model();
-    snapshot::capture(&ctx, (1320.0, 860.0), 1.0, 3, |ui| shell.show(ui, &mut model, |_, _, _| {}))
+    snapshot::capture(&ctx, (1320.0, 860.0), 1.0, 3, |ui| shell.show(ui, &mut model, |ui, theme, gradients, model| {
+            screenflow_app::pages::home::show(ui, theme, gradients, &mut model.home);
+        }))
 }
 
 #[test]

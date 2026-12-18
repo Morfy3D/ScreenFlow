@@ -1,6 +1,6 @@
 //! Dados de demonstração (como `DemoData.cs`): servidores, conversas e você, para as fotos das telas e os testes.
 
-use crate::model::{Connection, DirectRow, HomeSection, Me, Model, RailServer};
+use crate::model::{Connection, DirectRow, FriendRow, FriendState, Home, HomeSection, Me, Model, RailServer, StreamRow, Suggestion};
 use crate::ui::avatar::Status;
 
 pub fn model() -> Model {
@@ -42,5 +42,47 @@ pub fn model() -> Model {
         home_section: HomeSection::Friends,
         direct_search: String::new(),
         notifications_unread: 4,
+        home: home(),
+    }
+}
+
+/// Amigos, pedidos, transmissões e sugestões do Início.
+pub fn home() -> Home {
+    let friend = |id: &str, name: &str, palette: usize, online: bool, activity: &str| FriendRow {
+        id: id.into(),
+        name: name.into(),
+        palette,
+        online,
+        activity: activity.into(),
+        ..Default::default()
+    };
+    let mut ana = friend("d1", "Ana", 0, true, "Em voz · Noite de Jogos");
+    ana.in_voice = true;
+    ana.voice_mates = vec![("Ana".into(), 0), ("Bruno".into(), 2), ("Diego".into(), 4)];
+    let mut bruno = friend("d2", "Bruno", 2, true, "Transmitindo Minecraft");
+    bruno.live = true;
+    bruno.action_text = "Assistir".into();
+    bruno.network_label = "RADMIN".into();
+    let mut duda = friend("f4", "Duda", 3, true, "Festa de música");
+    duda.live = true;
+    duda.party = true;
+    duda.action_text = "Ouvir".into();
+    let mut eva = friend("f5", "Eva", 4, false, "");
+    eva.state = FriendState::Incoming;
+    let mut fabio = friend("f6", "Fábio", 5, false, "");
+    fabio.state = FriendState::Outgoing;
+    Home {
+        friends: vec![ana, bruno, friend("d3", "Carla", 5, false, ""), duda, eva, fabio],
+        streams: vec![StreamRow {
+            id: "d2".into(),
+            name: "Bruno".into(),
+            palette: 2,
+            detail: "Minecraft · 1080p 60 fps".into(),
+            action_text: "Assistir".into(),
+            network_label: "RADMIN".into(),
+            is_friend: true,
+        }],
+        suggestions: vec![Suggestion { id: "g1".into(), name: "Gabriel".into(), palette: 1, status_text: "Na Noite de Jogos".into() }],
+        ..Default::default()
     }
 }

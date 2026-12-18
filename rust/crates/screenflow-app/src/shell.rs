@@ -60,7 +60,7 @@ impl Shell {
     }
 
     /// Desenha a moldura. `center` desenha a tela do meio na caixa que sobra.
-    pub fn show(&mut self, root: &mut Ui, model: &mut Model, center: impl FnOnce(&mut Ui, &Theme, &mut Gradients)) {
+    pub fn show(&mut self, root: &mut Ui, model: &mut Model, center: impl FnOnce(&mut Ui, &Theme, &mut Gradients, &mut Model)) {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
             let full = ui.max_rect();
             self.background(ui, full);
@@ -76,7 +76,7 @@ impl Shell {
             let gradients = &mut self.gradients;
             ui.scope_builder(UiBuilder::new().max_rect(middle), |ui| {
                 ui.set_clip_rect(middle);
-                center(ui, theme, gradients);
+                center(ui, theme, gradients, model);
             });
         });
     }
@@ -306,6 +306,7 @@ impl Shell {
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ui.set_clip_rect(list);
             egui::ScrollArea::vertical().id_salt("conversas").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 let left = list.min.x + 8.0;
                 let width = list.width() - 17.0;
                 if rows.is_empty() {
@@ -455,7 +456,7 @@ fn badge_top_right(ui: &Ui, theme: &Theme, gradients: &mut Gradients, anchor: Re
 
 /// O + e a lupa no fim da coluna dos servidores (`ServerAddButton`).
 fn rail_add_button(ui: &mut Ui, theme: &Theme, rect: Rect, g: &str, tooltip: &str) -> egui::Response {
-    let response = ui.allocate_rect(rect, Sense::click()).on_hover_text(tooltip);
+    let response = widgets::hit(ui, rect).on_hover_text(tooltip);
     let (fill, border, ink, radius) = if response.hovered() {
         (solid(theme, "Success"), solid(theme, "Success"), Color32::from_rgb(0x03, 0x23, 0x1A), 15.0)
     } else {
@@ -468,7 +469,7 @@ fn rail_add_button(ui: &mut Ui, theme: &Theme, rect: Rect, g: &str, tooltip: &st
 
 /// Um item do topo do Início (`HomeNavItem`): marcado com fundo suave, borda neon e brilho.
 fn home_nav_item(ui: &mut Ui, theme: &Theme, rect: Rect, g: &str, label: &str, checked: bool) -> egui::Response {
-    let response = ui.allocate_rect(rect, Sense::click());
+    let response = widgets::hit(ui, rect);
     let hovered = response.hovered();
     if checked {
         // Brilho do destaque em volta (DropShadowEffect com a cor de destaque, opacidade 0,5).

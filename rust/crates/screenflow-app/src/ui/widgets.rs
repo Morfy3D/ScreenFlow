@@ -85,7 +85,7 @@ pub fn count_badge(ui: &Ui, theme: &Theme, gradients: &mut Gradients, anchor: Re
 
 /// Um botão só de ícone (`IconButton`/`GhostButton`): sem fundo, com fundo `SurfaceHover` ao passar o mouse.
 pub fn icon_button(ui: &mut Ui, theme: &Theme, rect: Rect, glyph: &str, size: f32, tooltip: &str) -> Response {
-    let response = ui.allocate_rect(rect, Sense::click()).on_hover_text(tooltip);
+    let response = hit(ui, rect).on_hover_text(tooltip);
     let hovered = response.hovered();
     if hovered {
         ui.painter().rect_filled(rect, 10.0, solid(theme, "SurfaceHover"));
@@ -97,7 +97,7 @@ pub fn icon_button(ui: &mut Ui, theme: &Theme, rect: Rect, glyph: &str, size: f3
 
 /// Um botão da janela (minimizar, maximizar, fechar: `WindowButton`/`CloseButton`).
 pub fn window_button(ui: &mut Ui, theme: &Theme, rect: Rect, glyph: &str, close: bool, tooltip: &str) -> Response {
-    let response = ui.allocate_rect(rect, Sense::click()).on_hover_text(tooltip);
+    let response = hit(ui, rect).on_hover_text(tooltip);
     let hovered = response.hovered();
     if hovered {
         let fill = if close { Color32::from_rgb(0xE5, 0x35, 0x4F) } else { solid(theme, "SurfaceHover") };
@@ -177,7 +177,8 @@ pub fn text_box(ui: &mut Ui, theme: &Theme, rect: Rect, value: &mut String, plac
         .align(Align2::LEFT_CENTER)
         .hint_text(egui::RichText::new(placeholder).color(solid(theme, "TextSubtle")).font(font(font_size, Weight::Regular)))
         .desired_width(inner.width());
-    ui.put(inner, edit)
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    child.add_sized(inner.size(), edit)
 }
 
 /// A categoria de uma lista ("MENSAGENS DIRETAS", "▾ CANAIS DE TEXTO").
@@ -188,4 +189,105 @@ pub fn category(ui: &Ui, theme: &Theme, pos: Pos2, value: &str) -> Rect {
 /// A família de ícones existe? (sem a fonte do Windows, os ícones não aparecem nas fotos de teste.)
 pub fn has_icons(ui: &Ui) -> bool {
     ui.fonts(|f| f.definitions().font_data.contains_key(fonts::ICONS))
+}
+
+/// O botão principal (`PrimaryButton`): degradê do destaque, letra `OnAccent` seminegrito e um brilho embaixo.
+pub fn primary_button(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Rect, label: &str, font_size: f32) -> Response {
+    let response = hit(ui, rect);
+    let hovered = response.hovered();
+    let glow_rect = Rect::from_min_max(rect.min + vec2(4.0, 6.0), rect.max + vec2(-4.0, 2.0));
+    let opacity = if hovered { 0.45 } else { 0.28 };
+    ui.painter().add(Shape::Rect(RectShape::filled(glow_rect, 10.0, super::paint::fade(theme.solid("Accent"), opacity)).with_blur_width(16.0)));
+    let rect = if response.is_pointer_button_down_on() { rect.shrink2(rect.size() * 0.01) } else { rect };
+    gradients.fill(ui.painter(), theme, if hovered { "AccentGradientHover" } else { "AccentGradient" }, rect, 10.0);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, font(font_size, Weight::SemiBold), solid(theme, "OnAccent"));
+    response
+}
+
+/// O botão comum (`Button`): fundo `SurfaceRaised`, borda `BorderStrong`, seminegrito.
+pub fn button(ui: &mut Ui, theme: &Theme, rect: Rect, label: &str, font_size: f32) -> Response {
+    let response = hit(ui, rect);
+    let fill = if response.hovered() { solid(theme, "SurfaceHover") } else { solid(theme, "SurfaceRaised") };
+    ui.painter().rect(rect, 10.0, fill, Stroke::new(1.0, solid(theme, "BorderStrong")), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, font(font_size, Weight::SemiBold), solid(theme, "Text"));
+    response
+}
+
+/// O botão fantasma (`GhostButton`): sem fundo nem borda, texto `TextMuted`; fundo `SurfaceHover` com o mouse.
+pub fn ghost_button(ui: &mut Ui, theme: &Theme, rect: Rect, label: &str, font_size: f32) -> Response {
+    let response = hit(ui, rect);
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 10.0, solid(theme, "SurfaceHover"));
+    }
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, font(font_size, Weight::SemiBold), solid(theme, "TextMuted"));
+    response
+}
+
+/// Largura de um botão com texto e o recuo dos lados.
+pub fn button_width(ui: &Ui, label: &str, font_size: f32, padding: f32) -> f32 {
+    text_width(ui, label, font(font_size, Weight::SemiBold)) + padding * 2.0
+}
+
+/// Uma aba em pílula (`Segment`): marcada com fundo `AccentSoft` e texto `AccentText`.
+pub fn segment(ui: &mut Ui, theme: &Theme, rect: Rect, label: &str, checked: bool) -> Response {
+    let response = hit(ui, rect);
+    if checked {
+        ui.painter().rect_filled(rect, 16.0, solid(theme, "AccentSoft"));
+    }
+    let ink = if checked {
+        solid(theme, "AccentText")
+    } else if response.hovered() {
+        solid(theme, "Text")
+    } else {
+        solid(theme, "TextMuted")
+    };
+    ui.painter().text(pos2(rect.min.x + 14.0, rect.center().y), Align2::LEFT_CENTER, label, font(13.0, Weight::SemiBold), ink);
+    response
+}
+
+/// O selo de rede em texto (RADMIN, TAILSCALE, REDE LOCAL, AMIGO): borda e letra na mesma cor. Devolve a caixa.
+pub fn network_badge(ui: &Ui, theme: &Theme, right: Pos2, label: &str, key: &str) -> Rect {
+    let f = font(9.5, Weight::Bold);
+    let w = text_width(ui, label, f.clone()) + 10.0 + 2.0;
+    let rect = Rect::from_min_size(pos2(right.x - w, right.y - 8.0), vec2(w, 16.0));
+    ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, solid(theme, key)), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, f, solid(theme, key));
+    rect
+}
+
+/// O quadrado do ícone (`IconTile`): fundo `AccentSoft`, borda `AccentBorder` e o ícone em `AccentText`.
+pub fn icon_tile(ui: &Ui, theme: &Theme, rect: Rect, g: &str, size: f32) {
+    ui.painter().rect(rect, 12.0, solid(theme, "AccentSoft"), Stroke::new(1.0, solid(theme, "AccentBorder")), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, g, icon(size), solid(theme, "AccentText"));
+}
+
+/// Como quebrar um texto: largura, letra, cor, centralizado e a altura da linha (`LineHeight`).
+pub struct Wrap {
+    pub width: f32,
+    pub font: FontId,
+    pub fill: Color32,
+    pub center: bool,
+    pub line_height: Option<f32>,
+}
+
+/// Texto com quebra de linha numa largura, alinhado à esquerda ou centralizado. Devolve a altura.
+pub fn wrapped(ui: &Ui, pos: Pos2, value: &str, wrap: Wrap) -> f32 {
+    let Wrap { width, font, fill, center, line_height } = wrap;
+    let galley = ui.fonts_mut(|f| {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(value, 0.0, egui::TextFormat { font_id: font, color: fill, line_height, ..Default::default() });
+        job.wrap.max_width = width;
+        job.halign = if center { egui::Align::Center } else { egui::Align::LEFT };
+        f.layout_job(job)
+    });
+    let height = galley.size().y;
+    let x = if center { pos.x + width / 2.0 } else { pos.x };
+    ui.painter().galley(pos2(x, pos.y), galley, fill);
+    height
+}
+
+/// Um clique numa caixa posicionada à mão, sem ocupar espaço no layout (o id vem da posição da caixa).
+pub fn hit(ui: &Ui, rect: Rect) -> Response {
+    let id = ui.scope_id().with(("botao", (rect.min.x * 4.0) as i32, (rect.min.y * 4.0) as i32, (rect.width() * 4.0) as i32));
+    ui.interact(rect, id, Sense::click())
 }

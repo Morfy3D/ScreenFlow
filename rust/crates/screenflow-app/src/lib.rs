@@ -6,6 +6,7 @@ pub mod demo;
 #[cfg(windows)]
 pub mod desktop;
 pub mod model;
+pub mod pages;
 pub mod shell;
 pub mod snapshot;
 pub mod theme;

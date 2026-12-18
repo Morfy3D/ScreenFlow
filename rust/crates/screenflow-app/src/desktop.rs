@@ -62,7 +62,9 @@ impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         resize_borders(&ctx);
-        self.shell.show(ui, &mut self.model, |_, _, _| {});
+        self.shell.show(ui, &mut self.model, |ui, theme, gradients, model| {
+            crate::pages::home::show(ui, theme, gradients, &mut model.home);
+        });
         self.handle(&ctx);
     }
 }
