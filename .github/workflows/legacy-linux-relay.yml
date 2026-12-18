@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: legacy-linux-relay-${{ github.ref }}
+  group: legacy-linux-relay-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
