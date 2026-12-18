@@ -10,6 +10,7 @@ pub mod app_mixer;
 pub mod discovery;
 pub mod host;
 pub mod media;
+pub mod microphone;
 pub mod noise;
 pub mod speaker_output;
 pub mod stream_audio;
