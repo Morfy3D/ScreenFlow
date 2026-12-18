@@ -34,7 +34,7 @@ No clone existente da VPS, sem trocar a branch que está sendo usada pelo Rust:
 cd /opt/ScreenFlow
 git fetch origin feat/legacy-vps-relay
 git worktree add --detach /opt/ScreenFlow-LegacyRelay FETCH_HEAD
-sudo bash /opt/ScreenFlow-LegacyRelay/deploy/linux/install-server.sh
+sudo bash /opt/ScreenFlow-LegacyRelay/deploy/linux/install-relay.sh
 ```
 
 O instalador:
