@@ -8,7 +8,7 @@ Ele também hospeda a sala, presença, chat, voz e canais.
 
 O instalador compila uma publicação Linux x64 self-contained e configura o serviço systemd:
 
-    sudo bash deploy/linux/install-server.sh --nome "ScreenFlow VPS"
+    sudo bash deploy/linux/install-relay.sh --nome "ScreenFlow VPS"
 
 Na primeira instalação, uma senha aleatória será gerada e exibida uma única vez. Guarde-a para usar no aplicativo.
 Ela fica protegida em /etc/screenflow-servidor.env (permissão 0600). Não compartilhe esse arquivo.
