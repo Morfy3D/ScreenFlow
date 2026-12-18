@@ -184,15 +184,16 @@ fn media2_matches_csharp() {
                 if cfg!(not(windows)) {
                     assert_eq!(fnv(&bands), p[3], "{at}");
                 }
-                // O nível passa pela raiz/log em f32 da libm: no Windows pode sair 1 ULP diferente do Linux.
-                if cfg!(windows) {
-                    let expected = u32::from_str_radix(p[4], 16).unwrap();
-                    let ulps = (m.level().to_bits() as i64 - expected as i64).abs();
-                    assert!(ulps <= 4, "{at}: nível {} longe de {} ({ulps} ULP)", fh(m.level()), p[4]);
-                } else {
-                    assert_eq!(fh(m.level()), p[4], "{at}");
+                // O nível e o pico passam por raiz/log/exp em f32 da libm: no Windows podem sair 1 ULP diferentes do Linux.
+                for (what, value, expected) in [("nível", m.level(), p[4]), ("pico", m.peak(), p[5])] {
+                    if cfg!(windows) {
+                        let bits = u32::from_str_radix(expected, 16).unwrap();
+                        let ulps = (value.to_bits() as i64 - bits as i64).abs();
+                        assert!(ulps <= 4, "{at}: {what} {} longe de {expected} ({ulps} ULP)", fh(value));
+                    } else {
+                        assert_eq!(fh(value), expected, "{at}: {what}");
+                    }
                 }
-                assert_eq!(fh(m.peak()), p[5], "{at}");
                 assert_eq!(m.updates(), n::<i64>(p[6]), "{at}");
             }
             "clip" => {

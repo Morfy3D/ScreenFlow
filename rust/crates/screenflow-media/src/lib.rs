@@ -14,6 +14,7 @@ pub mod layout;
 pub mod link;
 pub mod media_apps;
 pub mod meter;
+pub mod playback;
 pub mod quality;
 pub mod sticker;
 pub mod sticker_library;
