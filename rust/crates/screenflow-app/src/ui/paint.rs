@@ -56,6 +56,12 @@ impl Gradients {
         painter.add(textured(rect, radius.into(), id));
     }
 
+    /// Pinta um degradê qualquer (guardado pelo nome, que tem que ser único para aquele degradê).
+    pub fn fill_brush(&mut self, painter: &Painter, name: &str, brush: &Brush, rect: Rect, radius: impl Into<CornerRadius>) {
+        let id = self.texture(painter.ctx(), name, brush).id();
+        painter.add(textured(rect, radius.into(), id));
+    }
+
     /// O brilho dos cantos do fundo (`WindowGlow`).
     pub fn glow(&mut self, painter: &Painter, theme: &Theme, rect: Rect) {
         for (i, brush) in theme.glow.iter().enumerate() {

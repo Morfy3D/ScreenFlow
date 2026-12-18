@@ -1,7 +1,13 @@
 //! O desenho das telas em egui: cores, degradês, fontes e o estilo base dos controles.
 
+pub mod avatar;
 pub mod fonts;
+pub mod logo;
+mod logo_paths;
 pub mod paint;
+pub mod soft;
+pub mod vector;
+pub mod widgets;
 
 use crate::theme::{Theme, tokens};
 use egui::{Context, CornerRadius, Stroke, Visuals};
