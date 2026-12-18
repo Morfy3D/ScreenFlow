@@ -86,3 +86,16 @@ jobs:
         env:
           SCREENFLOW_ONNXRUNTIME_DIR: ${{ github.workspace }}\onnxruntime
         run: cargo test -p screenflow-segment --release --test csharp_effect the_real_model -- --nocapture
+      # Fase 6: o protótipo da interface (egui com vídeo D3D11, WebView2 e janela por cima), fotografado. É um
+      # experimento para escolher o framework, não um teste: não derruba o CI.
+      - name: Protótipo da interface (foto)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: cargo run -p screenflow-ui-spike --release -- --screenshot "${{ github.workspace }}\ui-spike.png"
+      - name: Guardar a foto do protótipo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-spike
+          path: ui-spike.png
+          if-no-files-found: warn
