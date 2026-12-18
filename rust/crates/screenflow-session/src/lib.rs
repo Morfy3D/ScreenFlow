@@ -9,6 +9,7 @@
 pub mod discovery;
 pub mod host;
 pub mod media;
+pub mod viewer;
 mod signal;
 
 pub use signal::Signal;

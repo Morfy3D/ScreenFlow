@@ -82,3 +82,36 @@ pub trait MediaBackend: Send + Sync {
         Box::new(())
     }
 }
+
+/// Um aviso da saída de som para a linha de estado ("sem som depois de trocar de dispositivo…").
+pub type NoticeSink = Box<dyn Fn(String) + Send + Sync>;
+
+/// O som de quem assiste: decodifica o Opus, guarda no buffer de jitter e toca (o `AudioPlayer` do C#, WASAPI no Windows).
+/// As chamadas vêm da thread que recebe os pacotes; volume e saída, da interface.
+pub trait AudioPlayer: Send {
+    /// O perfil com que foi aberto é o da festa de música (quadros em pares, buffer maior).
+    fn is_music(&self) -> bool;
+    /// Uma transmissão nova no mesmo player (o host voltou): esvazia o buffer e recomeça a contagem.
+    fn new_stream(&mut self);
+    /// Um pacote Opus. `lag_ms`: quanto o vídeo está atrás do som (para o buffer acompanhar).
+    fn play(&mut self, opus: &[u8], lag_ms: f64);
+    /// Um par (o quadro e o anterior, para cobrir a perda de um pacote) da festa de música.
+    fn play_pair(&mut self, sequence: u32, payload: &[u8]);
+    fn set_volume(&mut self, volume: f32);
+    /// Troca a saída de som sem reconectar (nada: a padrão do sistema).
+    fn set_speaker(&mut self, speaker_id: Option<&str>);
+    /// Quanto som está esperando para tocar.
+    fn buffered_ms(&self) -> f64;
+    /// Pacotes perdidos que voltaram pelo par da festa de música.
+    fn packets_recovered(&self) -> i64;
+}
+
+/// O sistema por trás de quem assiste: a saída de som (o vídeo é decodificado pelo FFmpeg na própria sessão).
+pub trait PlaybackBackend: Send + Sync {
+    fn open_player(&self, volume: f32, profile: &AudioProfile, output: bool, speaker_id: Option<&str>, notice: NoticeSink)
+        -> Result<Box<dyn AudioPlayer>, String>;
+    /// O modo de desempenho enquanto a conexão estiver viva (como em [`MediaBackend::performance`]).
+    fn performance(&self) -> Box<dyn Any + Send> {
+        Box::new(())
+    }
+}

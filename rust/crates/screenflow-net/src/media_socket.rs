@@ -62,3 +62,51 @@ pub fn disable_connection_reset(socket: &Socket) {
         );
     }
 }
+
+/// Bytes esperando para ser lidos no socket (o `Socket.Available` do C#). Erro conta como nada esperando.
+pub fn pending_bytes(socket: &UdpSocket) -> usize {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{ioctlsocket, FIONREAD};
+        let mut available = 0u32;
+        // SAFETY: o socket é válido enquanto a referência existir; `available` vive durante a chamada.
+        let result = unsafe { ioctlsocket(socket.as_raw_socket() as usize, FIONREAD, &mut available) };
+        if result == 0 { available as usize } else { 0 }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        const FIONREAD: std::ffi::c_ulong = 0x541B;
+        unsafe extern "C" {
+            fn ioctl(fd: std::ffi::c_int, request: std::ffi::c_ulong, ...) -> std::ffi::c_int;
+        }
+        let mut available: std::ffi::c_int = 0;
+        // SAFETY: o descritor é válido enquanto a referência existir; `available` vive durante a chamada.
+        let result = unsafe { ioctl(socket.as_raw_fd(), FIONREAD, &mut available as *mut std::ffi::c_int) };
+        if result == 0 { available.max(0) as usize } else { 0 }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = socket;
+        0
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    #[test]
+    fn pending_bytes_counts_a_waiting_datagram() {
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert_eq!(pending_bytes(&receiver), 0);
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.send_to(&[1, 2, 3, 4, 5], receiver.local_addr().unwrap()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while pending_bytes(&receiver) == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(pending_bytes(&receiver) >= 5);
+    }
+}
