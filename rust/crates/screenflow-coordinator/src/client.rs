@@ -50,7 +50,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl CoordinatorClient {
     pub fn connect(options: CoordinatorClientOptions) -> io::Result<Self> {
-        if options.token.as_bytes().len() < 20 {
+        if options.token.len() < 20 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "o token do Coordinator precisa ter pelo menos 20 bytes"));
         }
         if options.peer_id.is_nil() || options.room_id.is_nil() {
