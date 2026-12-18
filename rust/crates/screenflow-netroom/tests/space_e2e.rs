@@ -50,6 +50,7 @@ impl Member {
             channels: channels.clone(),
             tag: tag.iter().map(|b| format!("{b:02x}")).collect(),
             governance: Some(governance.clone()),
+            pinned_member_key: None,
         });
         let keep = events.clone();
         options.events = Some(Arc::new(move |event| keep.lock().unwrap().push(event)));

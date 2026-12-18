@@ -26,7 +26,13 @@ pub struct SpaceOptions {
     /// A etiqueta do servidor em hexa (a mesma do `RoomSpace::tag`).
     pub tag: String,
     pub governance: Option<Arc<Mutex<SpaceGovernance>>>,
+    /// A chave fixada no cadastro do servidor para o membro (nada: não é membro; vale a que ele anuncia). É chamada com
+    /// a trava da sala presa: não pode chamar a sala.
+    pub pinned_member_key: Option<PinnedMemberKey>,
 }
+
+/// A chave pública fixada de um membro do servidor (o `PinnedSigningKeyOf` da 1.8.5).
+pub type PinnedMemberKey = Arc<dyn Fn(Uuid) -> Option<Vec<u8>> + Send + Sync>;
 
 pub(super) struct SpaceState {
     pub(super) candidates: HashMap<SocketAddr, i64>,

@@ -32,6 +32,7 @@ impl Room {
                 channels: Arc::default(),
                 tag: "0000000000000000".into(),
                 governance: None,
+                pinned_member_key: None,
             });
         }
         let keep = events.clone();

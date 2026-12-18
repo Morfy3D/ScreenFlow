@@ -474,7 +474,7 @@ impl Inner {
             previous = reinforcement;
         }
         // (1.7.0) No Palco de um servidor, a voz de quem não pode falar não toca (nem acende como "falando").
-        if allowed.is_some_and(|allowed| !allowed(sender)) {
+        if !self.stage_allows(state, sender, now) || allowed.is_some_and(|allowed| !allowed(sender)) {
             return;
         }
         state.peers.record_voice(sender, frame.level, now);

@@ -28,12 +28,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 mod chat_control;
+mod polls;
 mod server;
 mod space;
+mod stage;
 mod voice;
 
 pub use server::{RoomServerState, RoomServerStatus};
-pub use space::{SpaceOptions, is_local_network};
+pub use space::{PinnedMemberKey, SpaceOptions, is_local_network};
 pub use voice::{MicrophoneOpener, SpeakerAllowed};
 
 /// Pacotes para pessoas: pelo servidor, vão com o id de cada uma; direto, para o endereço dela.
@@ -148,6 +150,10 @@ pub enum RoomEvent {
     GovernanceChanged,
     /// (1.4.1) O estado do servidor, o nome ou os canais dele mudaram.
     ServerChanged,
+    /// (1.7.0) As mãos ou as palavras do Palco mudaram.
+    StageChanged,
+    /// (1.6.0) Uma enquete foi aberta, recebeu voto ou acabou.
+    PollsChanged,
 }
 
 /// Um pacote do chat privado que chegou, com quem mandou e a chave que ele anuncia nesta sala. Quem cifra, abre,
@@ -250,6 +256,8 @@ struct State {
     started: i64,
     control: chat_control::ChatControlState,
     space: space::SpaceState,
+    stage: stage::StageState,
+    polls: polls::PollState,
 }
 
 pub(crate) struct Inner {
@@ -269,6 +277,8 @@ pub(crate) struct Inner {
     error: Mutex<Option<String>>,
     uploads: (Mutex<usize>, Condvar),
     control_signer: Mutex<Option<Arc<SpaceSigner>>>,
+    /// (1.6.0) A identidade que assina os votos das enquetes (a mesma dos cargos).
+    poll_signer: Mutex<Option<Arc<SpaceSigner>>>,
     clock: Instant,
     voice: Mutex<Option<Arc<screenflow_session::voice_engine::VoiceEngine>>>,
     voice_settings: Mutex<voice::VoiceSettings>,
@@ -329,6 +339,8 @@ impl NetworkRoom {
             started: now_ms(),
             control: chat_control::ChatControlState::new(),
             space: space::SpaceState::new(now_ms()),
+            stage: stage::StageState::new(),
+            polls: polls::PollState::default(),
         };
         Self {
             inner: Arc::new(Inner {
@@ -346,6 +358,7 @@ impl NetworkRoom {
                 error: Mutex::new(None),
                 uploads: (Mutex::new(0), Condvar::new()),
                 control_signer: Mutex::new(None),
+                poll_signer: Mutex::new(None),
                 clock: Instant::now(),
                 voice: Mutex::new(None),
                 voice_settings: Mutex::new(voice::VoiceSettings::new()),
@@ -549,6 +562,11 @@ impl NetworkRoom {
     }
 
     // ───────────────────────── Chat ─────────────────────────
+
+    /// As mensagens que esta sala guarda agora (de todos os canais).
+    pub fn chat_messages(&self) -> Vec<RoomChatMessage> {
+        lock(&self.inner.state).history.all().to_vec()
+    }
 
     /// Manda uma mensagem para todo mundo da sala num canal de texto (nada é o "geral"), com anexos se quiser. As
     /// mensagens dos outros canais só vão para quem entende canais (1.3.0 ou mais nova). A mensagem (já no histórico), ou

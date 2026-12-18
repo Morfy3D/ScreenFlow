@@ -1,10 +1,10 @@
 //! (1.6.0) O que o chat faz além de mandar mensagens (porta de `NetworkRoom.ChatControl.cs`): "fulano está
-//! digitando/gravando", excluir as próprias mensagens, (1.7.0) reações e (1.7.2) o ping da voz. As enquetes, o palco e
-//! a exclusão das mensagens dos outros dependem dos cargos dos servidores por rede, que ainda não foram portados: numa
-//! sala comum (a única que existe por enquanto) ninguém tem esse poder, como na 1.8.5.
+//! digitando/gravando", excluir mensagens (as suas; nos servidores, as dos outros com a permissão de apagar mensagens),
+//! (1.7.0) reações e (1.7.2) o ping da voz. As enquetes estão em `polls.rs` e o Palco em `stage.rs`.
 
 use super::*;
 use screenflow_room::control::{self, ChatActivity, ChatControlMessage, is_valid_reaction};
+use screenflow_room::governance::permission;
 use screenflow_security::signer;
 
 const DELETE_REPEAT_MS: i64 = 700;
@@ -69,15 +69,16 @@ impl NetworkRoom {
         lock(&self.inner.state).outbox.is_pending(author, message_id)
     }
 
-    /// `actor` pode excluir a mensagem de `author`: numa sala comum, só as próprias.
+    /// `actor` pode excluir a mensagem de `author`: as suas sempre; as dos outros só com a permissão de apagar mensagens
+    /// do servidor (e nunca as do dono, que só o dono apaga).
     pub fn can_delete(&self, actor: Uuid, author: Uuid) -> bool {
-        can_delete(actor, author)
+        self.inner.can_delete(actor, author)
     }
 
     /// Exclui a mensagem para todo mundo. Devolve por que não deu, ou nada.
     pub fn delete_message(&self, author: Uuid, message_id: u64) -> Option<String> {
         let self_id = self.self_id();
-        if !can_delete(self_id, author) {
+        if !self.inner.can_delete(self_id, author) {
             return Some("Você não pode excluir esta mensagem.".into());
         }
         let Some(signer) = lock(&self.inner.control_signer).clone() else {
@@ -148,12 +149,18 @@ impl NetworkRoom {
     }
 }
 
-fn can_delete(actor: Uuid, author: Uuid) -> bool {
-    // Sem os cargos de um servidor, ninguém apaga a mensagem de outra pessoa.
-    actor == author
-}
-
 impl Inner {
+    pub(super) fn can_delete(&self, actor: Uuid, author: Uuid) -> bool {
+        if actor == author {
+            return true;
+        }
+        // Sem os cargos de um servidor, ninguém apaga a mensagem de outra pessoa.
+        let Some(governance) = self.governance() else { return false };
+        let governance = lock(governance);
+        let rules = governance.state();
+        rules.can(actor, permission::MANAGE_MESSAGES) && (!rules.is_owner(author) || rules.is_owner(actor))
+    }
+
     /// A marca do ping: o tempo desde que a sala foi criada (só este PC lê; quem responde devolve igual).
     fn ping_stamp(&self) -> i64 {
         self.clock.elapsed().as_nanos() as i64
@@ -198,7 +205,17 @@ impl Inner {
             }
             ChatControlMessage::Delete { author, message_id, signature } => {
                 let Some(public_key) = signer::decode_public_key(peer.presence.signing_key.as_deref()) else { return };
-                if !signer::verify(&public_key, &control::delete_statement(sender, author, message_id), &signature) || !can_delete(sender, author) {
+                if self.governance().is_some() {
+                    // Nos servidores: a chave fixada do membro, e para apagar a de outro, a cadastrada nos cargos.
+                    if self.sender_key(sender, &peer).is_none() {
+                        return;
+                    }
+                    let registered = self.governance().is_some_and(|g| lock(g).state().key_of(sender) == Some(&public_key[..]));
+                    if sender != author && !registered {
+                        return;
+                    }
+                }
+                if !signer::verify(&public_key, &control::delete_statement(sender, author, message_id), &signature) || !self.can_delete(sender, author) {
                     return;
                 }
                 state.history.remove(author, message_id);
@@ -206,8 +223,8 @@ impl Inner {
                 events.push(RoomEvent::MessageDeleted(author, message_id));
             }
             ChatControlMessage::Reaction { author, message_id, emoji, add, time, signature } => {
-                // (1.7.0) Assinada por quem reagiu, recente e numa mensagem que existe.
-                let Some(public_key) = signer::decode_public_key(peer.presence.signing_key.as_deref()) else { return };
+                // (1.7.0) Assinada por quem reagiu (com a chave fixada do membro, nos servidores), recente e numa mensagem que existe.
+                let Some(public_key) = self.sender_key(sender, &peer) else { return };
                 if (now - time).abs() > REACTION_MAX_AGE_MS || !state.history.contains(author, message_id) {
                     return;
                 }
@@ -237,12 +254,18 @@ impl Inner {
                 };
                 state.control.pings.insert(peer.id, (smoothed, Instant::now()));
             }
-            // Enquetes e palco: só nos servidores por rede (ainda não portados).
-            _ => {}
+            ChatControlMessage::StageHand { channel, raised, time, signature } => {
+                self.on_stage_hand(state, sender, &peer, &channel, raised, time, &signature, now, events);
+            }
+            ChatControlMessage::StageGrant { speaker, channel, allowed, time, signature } => {
+                self.on_stage_grant(state, sender, &peer, speaker, &channel, allowed, time, &signature, now, events);
+            }
+            poll => self.on_poll_message(state, sender, poll, now, events, sends),
         }
     }
 
-    /// A cada 100 ms: repete as exclusões, tira os avisos de "digitando" vencidos e, na voz, mede o ping.
+    /// A cada 100 ms: repete as exclusões, tira os avisos de "digitando" vencidos, cuida do Palco, na voz mede o ping e
+    /// fecha as enquetes de administração que passaram.
     pub(super) fn chat_control_tick(&self, state: &mut State, now: i64, events: &mut Events, sends: &mut Sends) {
         let due = state.control.repeats.len();
         for _ in 0..due {
@@ -261,6 +284,7 @@ impl Inner {
         if state.control.typing.expire(now) {
             events.push(RoomEvent::TypingChanged);
         }
+        self.stage_tick(state, now, events, sends);
         // Na voz: pergunta o ping a quem está numa voz desta sala, a cada 2 s.
         if now >= state.control.next_ping {
             state.control.next_ping = now + PING_INTERVAL_MS;
@@ -275,5 +299,6 @@ impl Inner {
                 }
             }
         }
+        self.admin_poll_tick(state, now, events, sends);
     }
 }
