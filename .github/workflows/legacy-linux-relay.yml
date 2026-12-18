@@ -1,0 +1,63 @@
+name: Legacy Linux Relay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/ScreenFlow.Server/**"
+      - "src/ScreenFlow.Core/**"
+      - "deploy/linux/**"
+      - "tests/ScreenFlow.Tests/**"
+      - ".github/workflows/legacy-linux-relay.yml"
+  push:
+    branches: [feat/legacy-vps-relay]
+    paths:
+      - "src/ScreenFlow.Server/**"
+      - "src/ScreenFlow.Core/**"
+      - "deploy/linux/**"
+      - "tests/ScreenFlow.Tests/**"
+      - ".github/workflows/legacy-linux-relay.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-linux-relay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux-server:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test core and server code
+        run: dotnet test tests/ScreenFlow.Tests/ScreenFlow.Tests.csproj --configuration Release --nologo
+
+      - name: Publish Linux x64 self-contained server
+        run: |
+          dotnet publish src/ScreenFlow.Server/ScreenFlow.Server.csproj \
+            --configuration Release \
+            --runtime linux-x64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            --output artifacts/screenflow-servidor-linux-x64
+          chmod +x artifacts/screenflow-servidor-linux-x64/screenflow-servidor
+          artifacts/screenflow-servidor-linux-x64/screenflow-servidor --versao
+          artifacts/screenflow-servidor-linux-x64/screenflow-servidor --ajuda
+
+      - name: Upload Linux server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenflow-servidor-linux-x64
+          path: artifacts/screenflow-servidor-linux-x64/
+          if-no-files-found: error
+          retention-days: 14
