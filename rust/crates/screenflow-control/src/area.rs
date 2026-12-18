@@ -92,6 +92,15 @@ impl RemoteInputArea {
     }
 }
 
+/// (1.7.5) Um ponto da área de trabalho, em pixels, na escala do movimento com `virtual_desk` (0 a 65535 sobre a área de
+/// trabalho inteira): onde está o ponteiro real para devolvê-lo depois. `None` com a área de trabalho vazia.
+pub fn desk_units(px: i32, py: i32, virtual_screen: &ScreenRect) -> Option<(u16, u16)> {
+    if virtual_screen.is_empty() {
+        return None;
+    }
+    Some((normalize(px.wrapping_sub(virtual_screen.x), virtual_screen.width), normalize(py.wrapping_sub(virtual_screen.y), virtual_screen.height)))
+}
+
 // O Windows calcula o pixel como (n * largura) / 65536; o centro do pixel evita cair no vizinho por arredondamento.
 fn normalize(offset: i32, size: i32) -> u16 {
     let value = (offset as f64 + 0.5) * 65536.0 / size as f64;

@@ -3,6 +3,7 @@
 
 use crate::performance::Performance;
 use crate::system::WindowsPerformance;
+use screenflow_control::area::RemoteInputArea;
 use screenflow_media::audio::AudioProfile;
 use screenflow_media::display::{CaptureTarget, DisplayMonitor};
 use screenflow_media::layout::CaptureArea;
@@ -53,6 +54,11 @@ impl MediaBackend for WindowsMedia {
     fn open_audio(&self, profile: &AudioProfile) -> Result<Box<dyn AudioSource>, String> {
         let options = self.audio_options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         Ok(Box::new(SystemAudioCapture::new(self.audio.clone(), profile, options)?))
+    }
+
+    /// (Segurança) Onde o mouse do controle remoto pode andar: o monitor ou a janela transmitida, com o recorte.
+    fn input_area(&self, target: &CaptureTarget, monitor: Option<&DisplayMonitor>, area: &CaptureArea) -> Option<RemoteInputArea> {
+        screenflow_wincontrol::areas::input_area(target, monitor, area)
     }
 
     fn performance(&self) -> Box<dyn Any + Send> {

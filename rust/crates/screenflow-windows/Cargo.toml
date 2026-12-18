@@ -13,5 +13,7 @@ screenflow-media = { path = "../screenflow-media" }
 screenflow-session = { path = "../screenflow-session" }
 screenflow-winaudio = { path = "../screenflow-winaudio" }
 screenflow-wincapture = { path = "../screenflow-wincapture" }
+screenflow-wincontrol = { path = "../screenflow-wincontrol" }
+screenflow-control = { path = "../screenflow-control" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media", "Win32_System_Threading"] }
 
