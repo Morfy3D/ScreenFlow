@@ -16,7 +16,7 @@ use std::time::Duration;
 /// Mais que isso atrás do vídeo, o pacote é descartado para alcançar (o vídeo é mostrado assim que chega).
 pub const MAX_LAG_MS: f64 = 80.0;
 
-fn now() -> Duration {
+pub(crate) fn now() -> Duration {
     Duration::from_micros(now_us().max(0) as u64)
 }
 
@@ -24,17 +24,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Quem enche o trecho que a placa de som pede (com silêncio onde falta) e devolve quanto encheu.
+pub type SourceReader = Arc<dyn Fn(&mut [f32]) -> usize + Send + Sync>;
+
 /// O lado que a placa de som lê (estéreo intercalado, 48 kHz). Pode ser lido de qualquer thread.
 #[derive(Clone)]
 pub struct PlaybackSource {
-    buffer: Arc<Mutex<JitterBuffer>>,
+    reader: SourceReader,
 }
 
 impl PlaybackSource {
+    /// Uma fonte que lê de `reader` (o som de quem assiste, ou o mix da voz da sala).
+    pub fn new(reader: SourceReader) -> Self {
+        Self { reader }
+    }
+
+    /// A fonte de um buffer de jitter, no relógio do sistema.
+    pub fn from_jitter(buffer: Arc<Mutex<JitterBuffer>>) -> Self {
+        Self::new(Arc::new(move |out: &mut [f32]| {
+            let count = out.len();
+            lock(&buffer).read(out, 0, count, now())
+        }))
+    }
+
     /// Enche `buffer` com o próximo som (silêncio onde falta). Devolve `buffer.len()`.
     pub fn read(&self, buffer: &mut [f32]) -> usize {
-        let count = buffer.len();
-        lock(&self.buffer).read(buffer, 0, count, now())
+        (self.reader)(buffer)
     }
 }
 
@@ -102,7 +117,7 @@ impl StreamAudio {
     }
 
     pub fn source(&self) -> PlaybackSource {
-        PlaybackSource { buffer: self.buffer.clone() }
+        PlaybackSource::from_jitter(self.buffer.clone())
     }
 
     pub fn profile(&self) -> &AudioProfile {
