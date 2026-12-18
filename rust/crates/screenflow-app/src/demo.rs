@@ -53,6 +53,7 @@ pub fn model() -> Model {
         direct_chat: ChatView::default(),
         stickers: Default::default(),
         notices: Default::default(),
+        quick_mixer: Default::default(),
     }
 }
 

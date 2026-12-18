@@ -280,13 +280,16 @@ pub fn slider_at(ui: &mut Ui, theme: &Theme, gradients: &mut Gradients, rect: Re
     }
     let fraction = if max > min { ((*value - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let x = track.min.x + track.width() * fraction;
-    ui.painter().rect_filled(track, 2.0, solid(theme, "BorderStrong").gamma_multiply(opacity));
+    // Sem som, o controle inteiro fica pela metade (a `Opacity` do `Slider`).
+    let mut painter = ui.painter().clone();
+    painter.multiply_opacity(opacity);
+    painter.rect_filled(track, 2.0, solid(theme, "BorderStrong"));
     if x > track.min.x {
-        gradients.fill(ui.painter(), theme, "AccentGradient", Rect::from_min_max(track.min, pos2(x, track.max.y)), 2.0);
+        gradients.fill(&painter, theme, "AccentGradient", Rect::from_min_max(track.min, pos2(x, track.max.y)), 2.0);
     }
     let knob = pos2(x, rect.center().y);
-    ui.painter().add(Shape::Rect(RectShape::filled(Rect::from_center_size(knob, vec2(16.0, 16.0)), 8.0, solid(theme, "Accent").gamma_multiply(0.7)).with_blur_width(10.0)));
-    ui.painter().circle(knob, 7.0, Color32::WHITE, Stroke::new(2.0, solid(theme, "Accent")));
+    painter.add(Shape::Rect(RectShape::filled(Rect::from_center_size(knob, vec2(16.0, 16.0)), 8.0, solid(theme, "Accent").gamma_multiply(0.7)).with_blur_width(10.0)));
+    painter.circle(knob, 7.0, Color32::WHITE, Stroke::new(2.0, solid(theme, "Accent")));
     response
 }
 

@@ -9,6 +9,7 @@ use crate::demo;
 use crate::model::{ChatView, Message, Model};
 use crate::pages::settings::{self, Nav, SettingsAction};
 use crate::pages::notices::NoticeAction;
+use crate::pages::quick_mixer::QuickMixerAction;
 use crate::pages::stickers::{self, StickerAction};
 use screenflow_media::sticker_library::StickerLibrary;
 use screenflow_room::notifications::{NotificationCenter, NotificationPersistence, NotificationStore};
@@ -154,6 +155,17 @@ impl Desktop {
         }
     }
 
+    /// Abre as Configurações no item dado, com o que é lido do PC (abrir com o Windows, dispositivos de som, redes).
+    fn open_settings(&mut self, nav: Nav) {
+        let machine = self.machine.clone();
+        let view = &mut self.model.settings;
+        view.open_with(&self.store.current, nav, &machine);
+        view.start_with_windows = crate::startup_win::is_enabled();
+        view.microphones = microphones();
+        view.speakers = speakers();
+        view.set_networks(&up_networks());
+    }
+
     fn handle(&mut self, ctx: &egui::Context) {
         for action in std::mem::take(&mut self.shell.actions) {
             match action {
@@ -194,20 +206,17 @@ impl Desktop {
                         server.selected = server.id == id;
                     }
                 }
+                Action::OpenMixer => {
+                    if let Some(button) = self.shell.mixer_button {
+                        self.model.quick_mixer.toggle(ctx, button, &self.store.current.mixer);
+                    }
+                }
                 Action::Notifications => {
                     if let Some(bell) = self.shell.bell {
                         self.model.notices.toggle(ctx, bell);
                     }
                 }
-                Action::OpenSettings => {
-                    let machine = self.machine.clone();
-                    let view = &mut self.model.settings;
-                    view.open_with(&self.store.current, Nav::Stream, &machine);
-                    view.start_with_windows = crate::startup_win::is_enabled();
-                    view.microphones = microphones();
-                    view.speakers = speakers();
-                    view.set_networks(&up_networks());
-                }
+                Action::OpenSettings => self.open_settings(Nav::Stream),
                 Action::ToggleMute => self.model.me.muted = !self.model.me.muted,
                 Action::ToggleDeafen => self.model.me.deafened = !self.model.me.deafened,
                 Action::Channel(ChannelAction::OpenText(id)) => {
@@ -307,6 +316,16 @@ impl eframe::App for Desktop {
                     NoticeAction::Open(id) => {
                         self.center.mark_read(&id);
                     }
+                }
+            }
+        }
+        if self.model.quick_mixer.open {
+            let panel = &mut self.model.quick_mixer;
+            let actions = self.shell.overlay(ui, |ui, theme, gradients| crate::pages::quick_mixer::show(ui, theme, gradients, panel));
+            for action in actions {
+                match action {
+                    QuickMixerAction::Changed(mixer) => self.settings_action(&ctx, SettingsAction::Mixer(mixer)),
+                    QuickMixerAction::More => self.open_settings(Nav::Voice),
                 }
             }
         }

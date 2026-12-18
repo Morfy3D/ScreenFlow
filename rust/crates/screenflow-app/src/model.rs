@@ -134,6 +134,8 @@ pub struct Model {
     pub stickers: crate::pages::stickers::StickerPanel,
     /// A central de notificações do sininho.
     pub notices: crate::pages::notices::NoticesPanel,
+    /// O mixer rápido do botão embaixo da coluna.
+    pub quick_mixer: crate::pages::quick_mixer::QuickMixer,
     /// A janela de Configurações (fechada até o botão da engrenagem).
     pub settings: crate::pages::settings::SettingsView,
 }

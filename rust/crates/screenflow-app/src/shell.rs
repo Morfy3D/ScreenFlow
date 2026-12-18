@@ -49,6 +49,8 @@ pub struct Shell {
     pub sticker_item: Option<Rect>,
     /// Onde ficou o sininho no último quadro (a central abre embaixo).
     pub bell: Option<Rect>,
+    /// Onde ficou o botão do mixer no último quadro (o mixer rápido abre à direita).
+    pub mixer_button: Option<Rect>,
 }
 
 impl Shell {
@@ -56,7 +58,7 @@ impl Shell {
     pub fn new(ctx: &Context, theme: Theme, icons: Option<Vec<u8>>) -> Self {
         ctx.set_fonts(fonts::definitions(icons));
         ui::apply_style(ctx, &theme);
-        Shell { theme, gradients: Gradients::default(), logos: Logos::default(), actions: Vec::new(), sticker_item: None, bell: None }
+        Shell { theme, gradients: Gradients::default(), logos: Logos::default(), actions: Vec::new(), sticker_item: None, bell: None, mixer_button: None }
     }
 
     /// Troca o tema (as texturas dos degradês são refeitas).
@@ -424,6 +426,7 @@ impl Shell {
         if widgets::icon_button(ui, theme, settings, glyph::SETTINGS, 14.0, "Configurações").clicked() {
             self.actions.push(Action::OpenSettings);
         }
+        self.mixer_button = Some(mixer);
         if widgets::icon_button(ui, theme, mixer, glyph::MIXER, 14.0, "Mixer: voz, transmissões e sons do app").clicked() {
             self.actions.push(Action::OpenMixer);
         }

@@ -33,6 +33,8 @@ enum Center {
     Stickers,
     /// O Início com a central de notificações do sininho aberta.
     Notices,
+    /// A sala da rede com o mixer rápido aberto.
+    Mixer,
 }
 
 /// Uma cena: o nome do arquivo, o modo, a cor do tema e o que muda nos dados de demonstração.
@@ -46,7 +48,7 @@ struct Scene {
     settings: Option<Nav>,
 }
 
-const SCENES: [Scene; 15] = [
+const SCENES: [Scene; 16] = [
     Scene { name: "01-inicio-escuro", mode: Mode::Dark, color: None, center: Center::Home, settings: None },
     Scene { name: "02-inicio-claro", mode: Mode::Light, color: None, center: Center::Home, settings: None },
     Scene { name: "03-inicio-violeta", mode: Mode::Dark, color: Some("violeta"), center: Center::Home, settings: None },
@@ -62,6 +64,7 @@ const SCENES: [Scene; 15] = [
     Scene { name: "13-mensagem-direta-pessoa", mode: Mode::Light, color: None, center: Center::DirectProfile, settings: None },
     Scene { name: "14-painel-de-figurinhas", mode: Mode::Dark, color: None, center: Center::Stickers, settings: None },
     Scene { name: "15-notificacoes", mode: Mode::Dark, color: None, center: Center::Notices, settings: None },
+    Scene { name: "16-mixer-rapido", mode: Mode::Light, color: None, center: Center::Mixer, settings: None },
 ];
 
 /// Fotografa todas as cenas em `dir` (escala 2, como as fotos da 1.8.5). `icons`: a fonte de ícones do sistema.
@@ -79,7 +82,7 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
         let mut model = demo::model();
         match scene.center {
             Center::Home | Center::Stickers | Center::Notices => {}
-            Center::Server => {
+            Center::Server | Center::Mixer => {
                 model.showing_direct = false;
                 model.voice = Some(demo::voice_dock());
                 if let Some(room) = model.servers.first_mut() {
@@ -138,6 +141,15 @@ pub fn run(dir: &Path, icons: Option<Vec<u8>>) -> Result<usize, String> {
                 // A hora fixa no UTC (a foto sai igual em qualquer fuso).
                 let clock = crate::pages::notices::Clock { now, to_local: &|t| t };
                 shell.overlay(ui, |ui, theme, _| crate::pages::notices::show(ui, theme, &mut model.notices, &notices, &clock));
+            }
+            if scene.center == Center::Mixer
+                && let Some(button) = shell.mixer_button
+            {
+                if !model.quick_mixer.open {
+                    let mixer = screenflow_settings::settings::AudioMixerSettings { streams_percent: 80, app_sounds_muted: true, ..Default::default() };
+                    model.quick_mixer.toggle(ui.ctx(), button, &mixer);
+                }
+                shell.overlay(ui, |ui, theme, gradients| crate::pages::quick_mixer::show(ui, theme, gradients, &mut model.quick_mixer));
             }
             if model.settings.open {
                 shell.overlay(ui, |ui, theme, gradients| crate::pages::settings::show(ui, theme, gradients, &mut images, &mut model.settings));
