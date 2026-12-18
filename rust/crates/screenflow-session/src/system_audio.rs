@@ -638,7 +638,7 @@ fn warn(core: &mut Core, message: String) {
 /// PCM de 24 bits empacotado → float (o swresample não lê 24 bits).
 pub fn widen(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() / 3 * 4);
-    for p in raw.chunks_exact(3) {
+    for p in raw.as_chunks::<3>().0 {
         let value = ((p[0] as i32) << 8 | (p[1] as i32) << 16 | (p[2] as i32) << 24) >> 8;
         out.extend_from_slice(&(value as f32 / 8_388_608.0).to_ne_bytes());
     }

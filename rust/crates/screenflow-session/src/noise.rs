@@ -108,7 +108,7 @@ impl NoiseSuppressor {
     pub fn process(&mut self, frame: &mut [f32]) -> f32 {
         let Some(api) = api().filter(|_| self.available()) else { return 0.0 };
         let mut voice = 0.0;
-        for slice in frame.chunks_exact_mut(BLOCK_SAMPLES) {
+        for slice in frame.as_chunks_mut::<BLOCK_SAMPLES>().0 {
             for (block, sample) in self.block.iter_mut().zip(slice.iter()) {
                 *block = sample.clamp(-1.0, 1.0) * SCALE;
             }

@@ -257,7 +257,7 @@ fn device_audio_becomes_opus_frames_with_their_time() {
 fn twenty_four_bit_audio_is_widened_like_the_csharp_version() {
     // Os mesmos valores do `Widen` da 1.8.5: (b0 << 8 | b1 << 16 | b2 << 24) >> 8, dividido por 2^23.
     let raw = [0x00, 0x00, 0x80, 0xFF, 0xFF, 0x7F, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF];
-    let floats: Vec<f32> = widen(&raw).chunks_exact(4).map(|b| f32::from_ne_bytes(b.try_into().unwrap())).collect();
+    let floats: Vec<f32> = widen(&raw).as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)).collect();
     assert_eq!(floats, [-1.0, 8_388_607.0 / 8_388_608.0, 1.0 / 8_388_608.0, -1.0 / 8_388_608.0]);
     if !ffmpeg_ready() {
         return;
