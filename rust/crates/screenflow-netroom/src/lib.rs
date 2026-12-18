@@ -12,4 +12,4 @@
 
 pub mod room;
 
-pub use room::{NetworkRoom, PrivateRoomPolicy, RoomDirectPacket, RoomEvent, RoomLocalState, RoomOptions};
+pub use room::{MicrophoneOpener, NetworkRoom, PrivateRoomPolicy, RoomDirectPacket, RoomEvent, RoomLocalState, RoomOptions, SpeakerAllowed};

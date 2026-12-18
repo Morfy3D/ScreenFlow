@@ -28,6 +28,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 mod chat_control;
+mod voice;
+
+pub use voice::{MicrophoneOpener, SpeakerAllowed};
 
 /// A porta da sala (UDP), a mesma que o instalador libera no firewall.
 pub const DEFAULT_PORT: u16 = 47802;
@@ -165,6 +168,10 @@ pub struct RoomOptions {
     /// (1.5.0) A chave de identidade do chat privado e (1.6.0) a de assinatura, anunciadas na presença.
     pub identity_key: Option<String>,
     pub signing_key: Option<String>,
+    /// Quem abre a placa de som da voz (nada: este PC não toca a voz dos outros, como o `OutputEnabled = false`).
+    pub voice_output: Option<screenflow_session::stream_audio::OutputOpener>,
+    /// Quem abre o microfone ao entrar na voz sem uma fonte dada.
+    pub microphone: Option<MicrophoneOpener>,
 }
 
 impl RoomOptions {
@@ -179,6 +186,8 @@ impl RoomOptions {
             events: None,
             identity_key: None,
             signing_key: None,
+            voice_output: None,
+            microphone: None,
         }
     }
 }
@@ -231,6 +240,8 @@ struct Inner {
     uploads: (Mutex<usize>, Condvar),
     control_signer: Mutex<Option<Arc<SpaceSigner>>>,
     clock: Instant,
+    voice: Mutex<Option<Arc<screenflow_session::voice_engine::VoiceEngine>>>,
+    voice_settings: Mutex<voice::VoiceSettings>,
 }
 
 /// Uma sala da rede, aberta na porta dela.
@@ -240,11 +251,15 @@ pub struct NetworkRoom {
 
 /// Eventos juntados com a trava da sala e entregues depois de soltá-la.
 #[derive(Default)]
-struct Events(Vec<RoomEvent>);
+struct Events {
+    list: Vec<RoomEvent>,
+    voice: Vec<voice::VoiceAction>,
+}
+
 
 impl Events {
     fn push(&mut self, event: RoomEvent) {
-        self.0.push(event);
+        self.list.push(event);
     }
 }
 
@@ -299,6 +314,8 @@ impl NetworkRoom {
                 uploads: (Mutex::new(0), Condvar::new()),
                 control_signer: Mutex::new(None),
                 clock: Instant::now(),
+                voice: Mutex::new(None),
+                voice_settings: Mutex::new(voice::VoiceSettings::new()),
             }),
         }
     }
@@ -369,6 +386,8 @@ impl NetworkRoom {
             let _ = thread.join();
         }
         lock(&self.inner.socket).take();
+        lock(&self.inner.voice).take();
+        lock(&self.inner.state).in_voice = false;
         log::info("Sala da rede fechada.");
     }
 
@@ -546,19 +565,6 @@ impl NetworkRoom {
         lock(&self.inner.state).deafened
     }
 
-    /// Muda o mudo e o ensurdecer de uma vez.
-    pub fn set_voice_state(&self, muted: bool, deafened: bool) {
-        {
-            let mut state = lock(&self.inner.state);
-            if state.muted == muted && state.deafened == deafened {
-                return;
-            }
-            state.muted = muted;
-            state.deafened = deafened;
-        }
-        self.inner.announce_soon.store(true, Ordering::SeqCst);
-        self.inner.emit(vec![RoomEvent::VoiceChanged, RoomEvent::PeersChanged]);
-    }
 
     // ───────────────────────── Sala privada e moderação (1.4.0) ─────────────────────────
 
@@ -626,7 +632,7 @@ impl NetworkRoom {
             }
         }
         events.push(RoomEvent::PeersChanged);
-        self.inner.emit(events.0);
+        self.inner.finish(events);
     }
 
     pub fn is_blocked(&self, id: Uuid) -> bool {
@@ -797,6 +803,12 @@ impl Inner {
                 sink(event);
             }
         }
+    }
+
+    /// Entrega o que juntou com a trava da sala: primeiro a voz, depois os eventos.
+    fn finish(&self, events: Events) {
+        self.run_voice(events.voice);
+        self.emit(events.list);
     }
 
     fn stopped(&self) -> bool {
@@ -996,7 +1008,7 @@ impl Inner {
             for (data, target) in sends {
                 self.send(&data, target);
             }
-            self.emit(events.0);
+            self.finish(events);
         }
     }
 
@@ -1140,14 +1152,7 @@ impl Inner {
                         state.outbox.acknowledge(sender, author, id);
                     }
                 }
-                RoomPacketType::Voice => {
-                    // O áudio entra com a porta do VoiceEngine; por ora só acende quem está falando.
-                    if let Some(frame) = packet::read_voice(body)
-                        && state.peers.touch(sender, from, now).is_some()
-                    {
-                        state.peers.record_voice(sender, frame.level, now);
-                    }
-                }
+                RoomPacketType::Voice => self.on_voice(&mut state, sender, body, from, now, &mut events),
                 RoomPacketType::HistoryRequest => self.on_history_request(&mut state, sender, from, now, &mut sends),
                 RoomPacketType::BlobRequest => {
                     if let Some((id, missing)) = packet::read_blob_request(body) {
@@ -1189,7 +1194,7 @@ impl Inner {
         for (data, target) in sends {
             self.send(&data, target);
         }
-        self.emit(events.0);
+        self.finish(events);
     }
 
     /// O dono mandou a chave nova, cifrada só para este PC: passa a usar (a antiga ainda vale por uns minutos).
@@ -1243,6 +1248,7 @@ impl Inner {
                 events.push(RoomEvent::PeerLeftVoice(peer.clone()));
             }
         }
+        self.voice_presence(state, sender, previous.as_ref(), &presence, events);
         if presence.live() && previous.as_ref().is_some_and(|p| !p.live()) {
             events.push(RoomEvent::PeerWentLive(peer.clone()));
         }
@@ -1263,6 +1269,7 @@ impl Inner {
             events.push(RoomEvent::TypingChanged);
         }
         state.downloads.forget(peer.id, NetTime::from_unix_ms(now_ms()));
+        self.voice_peer_gone(state, &peer, events);
         if peer.presence.in_any_voice() {
             events.push(RoomEvent::PeerLeftVoice(peer.clone()));
         }

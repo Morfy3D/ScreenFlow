@@ -1243,6 +1243,8 @@ name = "screenflow-netroom"
 version = "0.1.0"
 dependencies = [
  "rand_core",
+ "screenflow-ffmpeg",
+ "screenflow-media",
  "screenflow-net",
  "screenflow-protocol",
  "screenflow-room",
