@@ -24,7 +24,7 @@ enum Outgoing {
 pub struct Conn {
     stream: TcpStream,
     queue: Mutex<Option<SyncSender<Outgoing>>>,
-    closed: AtomicBool,
+    closed: Arc<AtomicBool>,
 }
 
 impl Conn {
@@ -33,7 +33,7 @@ impl Conn {
         stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
         let mut writer = stream.try_clone()?;
         let (sender, receiver) = mpsc::sync_channel::<Outgoing>(QUEUE);
-        let conn = Arc::new(Self { stream, queue: Mutex::new(Some(sender)), closed: AtomicBool::new(false) });
+        let conn = Arc::new(Self { stream, queue: Mutex::new(Some(sender)), closed: Arc::new(AtomicBool::new(false)) });
         let weak = Arc::downgrade(&conn);
         std::thread::Builder::new().name("ScreenFlow controle: envio".into()).spawn(move || {
             use std::io::Write;
@@ -106,7 +106,7 @@ impl Conn {
 
     /// Uma cópia para ler (uma só thread lê de cada conexão).
     pub fn reader(&self) -> io::Result<Reader> {
-        Ok(Reader { stream: self.stream.try_clone()?, deadline: None })
+        Ok(Reader { stream: self.stream.try_clone()?, deadline: None, closed: self.closed.clone() })
     }
 }
 
@@ -114,14 +114,16 @@ impl Conn {
 pub struct Reader {
     stream: TcpStream,
     deadline: Option<Instant>,
+    closed: Arc<AtomicBool>,
 }
+
+/// De quanto em quanto tempo a leitura confere se a conexão foi fechada por outra thread. No Windows, `shutdown` por
+/// outra thread não solta um `recv` parado: sem isto, quem foi removido continuaria esperando a próxima mensagem.
+const CLOSE_CHECK: Duration = Duration::from_millis(250);
 
 impl Reader {
     pub fn set_deadline(&mut self, deadline: Option<Instant>) {
         self.deadline = deadline;
-        if deadline.is_none() {
-            let _ = self.stream.set_read_timeout(None);
-        }
     }
 
     pub fn read(&mut self, maximum_bytes: usize) -> Result<Received, FramingError> {
@@ -131,13 +133,25 @@ impl Reader {
 
 impl Read for Reader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if let Some(deadline) = self.deadline {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(io::ErrorKind::TimedOut.into());
+        loop {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(io::ErrorKind::ConnectionAborted.into());
             }
-            self.stream.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
+            let wait = match self.deadline {
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    left.clamp(Duration::from_millis(1), CLOSE_CHECK)
+                }
+                None => CLOSE_CHECK,
+            };
+            self.stream.set_read_timeout(Some(wait))?;
+            match self.stream.read(buffer) {
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
+                result => return result,
+            }
         }
-        self.stream.read(buffer)
     }
 }
